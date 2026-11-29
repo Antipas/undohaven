@@ -33,7 +33,7 @@
     "undohaven-core": "0.1.15"
   },
   "scripts": {
-    "test": "node --test --test-concurrency=1 packages/core/test/*.test.js packages/plugin/test/*.test.js packages/log-gate/test/*.test.js packages/pi/test/*.test.js"
+    "test": "node --test --test-concurrency=1 packages/core/test/*.test.js packages/plugin/test/*.test.js packages/log-gate/test/*.test.js packages/pi/test/*.test.js packages/opencode/test/*.test.js"
   },
   "keywords": [
     "dsh",

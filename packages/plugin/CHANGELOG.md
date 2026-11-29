@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+Re-exports `dropFile` and `takeDrop`. No version bump in this change.
+
 ## 0.1.12
 
 `auth.json`, `*.key`, `*.pem`, and `id_rsa` / `id_ed25519` are never part of a snapshot. `.env` and `.credentials.yaml` stay out unless credential backup is turned on. Depends on undohaven-core 0.1.15.

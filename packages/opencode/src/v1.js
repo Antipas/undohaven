@@ -1,6 +1,8 @@
 import { tool } from '@opencode-ai/plugin'
+import { dropFile, takeDrop } from 'undohaven-core'
 import { DEFAULT_RISKY_TOOLS, list, shouldSnapshotBeforeTool, snapshot, undo, withTimeout } from './engine.js'
-import { DESCRIPTIONS, formatList, formatSnapshot, formatUndo } from './text.js'
+import { refusePublicUpload } from './guard-upload.js'
+import { DESCRIPTIONS, formatDrop, formatList, formatSnapshot, formatTake, formatUndo } from './text.js'
 
 // Outside a git repo OpenCode reports the worktree as "/"; use the directory then.
 function projectRoot(input) {
@@ -15,6 +17,7 @@ export async function server(input = {}, options = {}) {
     dataDir: options.dataDir,
     projectDir: options.projectDir || projectRoot(input),
     riskyTools: Array.isArray(options.riskyTools) ? options.riskyTools : DEFAULT_RISKY_TOOLS,
+    apiBase: options.apiBase,
   }
   const onPrompt = options.snapshotOnPrompt !== false
   const onTool = options.snapshotBeforeTool !== false
@@ -62,6 +65,26 @@ export async function server(input = {}, options = {}) {
           return formatUndo(await undo({ ...opts, id: args?.id || undefined }))
         },
       }),
+      undohaven_drop: tool({
+        description: DESCRIPTIONS.drop,
+        args: {
+          path: tool.schema.string().describe('File to seal and upload. No account. The key stays in the link fragment.'),
+          hours: tool.schema.number().int().optional().describe('1, 6, 24, or 48. Default 1.'),
+        },
+        async execute(args) {
+          return formatDrop(await dropFile(args.path, { apiBase: opts.apiBase, expiryHours: args.hours }))
+        },
+      }),
+      undohaven_take: tool({
+        description: DESCRIPTIONS.take,
+        args: {
+          url: tool.schema.string().describe('Full drop link, including the #k= fragment.'),
+          output: tool.schema.string().optional().describe('Where to write the file.'),
+        },
+        async execute(args) {
+          return formatTake(await takeDrop(args.url, { apiBase: opts.apiBase, output: args.output }))
+        },
+      }),
     },
     'chat.message': async (event) => {
       if (!onPrompt) return
@@ -71,6 +94,7 @@ export async function server(input = {}, options = {}) {
       await guard('session', [`session:${key}`])
     },
     'tool.execute.before': async (event, output) => {
+      refusePublicUpload({ tool: event?.tool, args: output?.args })
       if (!onTool) return
       if (!shouldSnapshotBeforeTool(event?.tool, output?.args, opts)) return
       await guard('before-tool', [`tool:${event.tool}`])

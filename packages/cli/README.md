@@ -16,7 +16,11 @@ undohaven list
 undohaven restore --to SNAPSHOT_ID --scope all
 undohaven restore --to SNAPSHOT_ID --scope tasks
 undohaven restore --to SNAPSHOT_ID --scope session --session SESSION_ID
+undohaven drop ./notes.txt
+undohaven take 'https://undohaven.com/d/drop_…#k=…'
 ```
+
+`undohaven drop` needs no account and no passphrase. It seals the file locally and uploads ciphertext. The key stays in the link fragment. Default expiry is 1 hour (`--hours 1|6|24|48`). `undohaven take` writes the file. Quote the URL.
 
 `--scope tasks` puts scheduled tasks from the snapshot back and leaves tasks that were created later. `--scope session` writes that one session back and lists it again. Other sessions stay as they are.
 
