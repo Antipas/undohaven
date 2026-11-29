@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+Source review against dsh 0.2.3-alpha.3. No plugin code change: this package does not use tool executors or slot DOM selectors. A live alpha.3 run is still required for the settings tab. The version is unchanged.
+
 ## 0.1.12
 
 `auth.json`, `*.key`, `*.pem`, and `id_rsa` / `id_ed25519` are never part of a snapshot. `.env` and `.credentials.yaml` stay out unless credential backup is turned on. Depends on undohaven-core 0.1.15.

@@ -8,6 +8,7 @@ import { isAlwaysSecret } from './scan.js'
 import { atomicWrite } from './store.js'
 import { parseYaml } from './yaml.js'
 import { runProcess } from './proc.js'
+import { inspectProfileCompat, inspectStartupLogs, shadowSnapshotFiles, runOfficialRemove } from './doctor-compat.js'
 
 /**
  * External startup checkup. dsh often cannot start when these are wrong, so
@@ -607,7 +608,13 @@ export async function startupCheckup(dshHome, opts = {}) {
     findings.push(...pkg.findings)
     findings.push(...await inspectPatch(dshHome, profile))
     findings.push(...await inspectTmp(dshHome, profile))
+    findings.push(...await inspectProfileCompat(dshHome, profile, {
+      shipped: shipped.version,
+      platform: opts.platform,
+      env: opts.env || process.env,
+    }))
   }
+  findings.push(...(await inspectStartupLogs(dshHome, opts)).findings)
   if (profiles.length === 0) {
     findings.push(finding({
       level: 'warn',
@@ -848,15 +855,27 @@ export async function repairStartup(opts) {
   const profiles = [...new Set(repairable.map((item) => item.profile).filter(Boolean))]
   const files = []
   for (const profile of profiles) files.push(...await listProfileSnapshotFiles(opts.dshHome, profile))
+  const startupLogs = await inspectStartupLogs(opts.dshHome, { ...opts, env })
+  for (const log of startupLogs.files) {
+    files.push({ root: 'dsh', rel: log.rel, abs: log.abs, bytes: log.bytes, mtimeMs: log.mtimeMs, mode: log.mode })
+  }
+  files.push(...await shadowSnapshotFiles(opts.dshHome, repairable))
+  const seenRel = new Set()
+  const uniqueFiles = []
+  for (const file of files) {
+    if (seenRel.has(file.rel)) continue
+    seenRel.add(file.rel)
+    uniqueFiles.push(file)
+  }
   const record = typeof opts.snapshot === 'function'
-    ? await opts.snapshot(files)
+    ? await opts.snapshot(uniqueFiles)
     : await createFileSnapshot({
       dataDir: opts.dataDir,
       dek: opts.dek,
       kind: 'pre-doctor',
       tags: ['doctor', 'pre-repair'],
       tool: 'undohaven',
-      files,
+      files: uniqueFiles,
     })
   if (!record?.id) throw new HouhuiError('snapshot_failed', '修复前的加密快照没有写成。', 'The pre-repair encrypted snapshot was not written.')
   const journal = await readJournal(opts.dataDir)
@@ -946,6 +965,20 @@ export async function repairStartup(opts) {
       if (item.code !== 'half_extracted') continue
       if (await removeTmp(opts.dshHome, item.path)) actions.push({ profile, action: 'remove_tmp', path: item.path })
     }
+    const seenBundles = new Set()
+    for (const item of mine) {
+      if (item.code !== 'shadowed_official' || !item.detail.remove) continue
+      if (seenBundles.has(item.detail.remove)) continue
+      seenBundles.add(item.detail.remove)
+      const removed = await runOfficialRemove({
+        profile,
+        bundle: item.detail.remove,
+        dshHome: opts.dshHome,
+        env,
+        removeBundle: opts.removeBundle,
+      })
+      actions.push({ profile, action: 'remove_bundle', bundle: item.detail.remove, command: removed.command, removed: removed.removed, reason: removed.reason })
+    }
   }
   if (typeof opts.align === 'function') {
     await opts.align({ dshHome: opts.dshHome, dataDir: opts.dataDir, dek: opts.dek, env, shipped: report.shipped })
@@ -1001,7 +1034,7 @@ export async function undoStartupRepair(opts) {
     ok: true,
     snapshotId: pending.snapshotId,
     files: restored.files,
-    zh: '已用修复前的加密快照把 profile 写回去。删掉的 *_tmp_* 半解压目录不会放回来。',
-    en: 'Wrote the profile back from the encrypted pre-repair snapshot. Removed *_tmp_* directories are not put back.',
+    zh: '已用修复前的加密快照把 profile 写回去。快照里的启动日志和被移除 bundle 带进来的官方包会一起写回。删掉的 *_tmp_* 半解压目录不会放回来。',
+    en: 'Wrote the profile back from the encrypted pre-repair snapshot, including startup logs and official packages that were part of that snapshot. Removed *_tmp_* directories are not put back.',
   }
 }

@@ -67,8 +67,66 @@ SessionFormatError: format v4 message requires a producer-owned source kind
 
 The comment on that report says the same throw happens for plugin messages that still use that shape. Nothing is written to the session file. The session works again after a restart, and the failure comes back if the same message is sent again. Doctor tells you to restart. It does not rewrite the log.
 
+## An older official package shadows the host
+
+Reports: [harness discussion 14486](https://github.com/deepseek-ai/deepseek-harness/discussions/14486), [harness discussion 14515](https://github.com/deepseek-ai/deepseek-harness/discussions/14515)
+
+The app can look fine while six services stay pending. Creating a workspace fails with:
+
+```
+active Service "workspaceController" is unavailable
+```
+
+The startup log, which the next launch may truncate, says:
+
+```
+waiting for service: storageDomain
+```
+
+```
+6 entries did not activate
+```
+
+```
+disabling profile plugin row
+```
+
+A third-party bundle had installed `@deepseek-ai/dsh-storage-domain@0.2.2-alpha.2` into the profile. The loader used that copy instead of the host's `0.2.2-rc.5` copy. The bundle itself can be skipped on the wrong platform:
+
+```
+UnsupportedBundlePlatformError: Bundle supports Host platforms darwin; the DSH Host is running win32
+```
+
+The skipped bundle's dependencies stay in the profile and still shadow core packages. A similar new-session failure is:
+
+```
+waiting for skills
+```
+
+The free checkup lists each `@deepseek-ai/dsh-*` package in the profile whose version is not the host version, and the direct bundle whose dependency tree brought it in. The two official bundles that the existing pin check already repairs are left to that check. Pro repair encrypts the profile first, including those package files and the recent startup log, then runs the official command:
+
+```bash
+dsh plugin --profile desktop remove @deepseek-ai/dsh-cua-bundle
+```
+
+Doctor does not delete `node_modules` itself. If that `dsh` command is not on disk, the checkup stays as it was and undo is still available for anything else the repair wrote. After a removal, doctor checks the profile again. `undohaven doctor undo` writes the snapshot back, including the startup log and the official packages that were in it.
+
+## Already-installed plugins and 0.2.3-alpha.3
+
+Reports: [dsh-v0.2.3-alpha.3](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.3), [harness discussion 14497](https://github.com/deepseek-ai/deepseek-harness/discussions/14497)
+
+The release says custom plugins have to migrate. Tool executors move to a Native/PTC registry:
+
+```
+Custom plugins and configurations need to migrate to the new APIs.
+```
+
+Web and desktop clients move to React 19. `ui-slots`, `ui-primitives`, and `ui-dockkit` become plugin packages, and selectors that depend on the old slot DOM hierarchy need an update. Desktop installs can still be on 0.2.2-rc.5 while that pre-release is out, which is why some people are waiting to update.
+
+Doctor prints a hint when an installed plugin's `peerDependencies` or `engines.dsh` is an exact `0.2.2` pre-release pin, or when its source still mentions a tool executor or a slot DOM selector. The hint links the release. Doctor does not rewrite that plugin.
+
 ## What undo puts back
 
-Repair stores an encrypted copy of the profile directory, except `node_modules`, `.ignored`, and secret files (`.env`, credentials, and private keys). Undo writes those files back. Directories that repair deleted under `node_modules/.ignored` stay deleted.
+Repair stores an encrypted copy of the profile directory, except `node_modules`, `.ignored`, and secret files (`.env`, credentials, and private keys). It also stores recent startup logs, and the package directories of official packages a shadow repair may remove. Undo writes those files back. Directories that repair deleted under `node_modules/.ignored` stay deleted.
 
 dsh-checkpoint saves a local Git snapshot of the workspace before a turn. That copy is not encrypted, it stays on this machine, and it does not move with you to another computer. The doctor snapshot is an encrypted copy of the profile so the repair itself can be undone.

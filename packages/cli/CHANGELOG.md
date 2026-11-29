@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-`undohaven doctor` reports a read-only startup checkup. `undohaven doctor repair` and `undohaven doctor undo` are the Pro repair. The version is unchanged.
+`undohaven doctor` reports a read-only startup checkup, including shadowed official packages and a 0.2.3-alpha.3 hint. `undohaven doctor repair` and `undohaven doctor undo` are the Pro repair. The version is unchanged.
 
 ## 0.1.14
 
