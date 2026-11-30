@@ -66,6 +66,28 @@ export { PLANS, PRICES, PRICE_ENV, effectivePlan, versionLine, isCrossMajorDowng
 export { padBlob, unpadBlob, loadStorageConfig, saveStorageConfig, redactStorage, s3Call, newDeviceLabel } from './byo.js'
 export { UPGRADE, readPrompts, writePrompts } from './prompts.js'
 export { ANONYMOUS_FUNNEL, anonymousMeta, funnelOptedIn, limitNudgeLine, reportAnonymousEvent, showLimitNudge, TRIAL_URL } from './funnel.js'
+export {
+  DROP_HINT,
+  DROP_ID,
+  DROP_LIMITS,
+  assertDropCiphertext,
+  b64url,
+  dropApiBase,
+  dropFile,
+  dropObjectKey,
+  fromB64url,
+  maxPlaintextBytes,
+  normalizeExpiryHours,
+  openDrop,
+  packDropPlaintext,
+  parseDropLink,
+  sanitizeDropName,
+  sealDrop,
+  takeDrop,
+} from './drop.js'
+export { BROWSER_RUNTIME, dropPageHtml } from './drop-browser.js'
+export { DROP_MIGRATION_SQL, DROP_SQL, createD1DropStore, createMemoryDropStore, handleDropRequest, listenDropServer, sweepExpired } from './drop-worker.js'
+export { PUBLIC_TEMP_HOSTS, inspectPublicUpload, publicHostsIn, refusePublicUpload } from './public-upload.js'
 export { readPaddedChunk, readSnapshotRecord } from './store.js'
 export { createFileSnapshot, listFileSnapshots, readFileManifest, restoreFileSnapshot } from './filesnap.js'
 export {

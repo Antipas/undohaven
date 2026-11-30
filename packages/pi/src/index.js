@@ -3,11 +3,14 @@ import { join } from 'node:path'
 import {
   cloudFromConfig,
   createFileSnapshot,
+  dropFile,
   establishKeys,
+  inspectPublicUpload,
   listFileSnapshots,
   loadDek,
   readFileManifest,
   restoreFileSnapshot,
+  takeDrop,
 } from 'undohaven-core'
 import { collectPiFiles, loadExcludes, piAgentDir, toggleExclude } from './scan.js'
 
@@ -140,3 +143,15 @@ export async function diagnosePi(opts) {
 
 export { toggleExclude, loadExcludes, piAgentDir, dataDirFor as piDataDir }
 export { readFileManifest }
+
+export function dropFromAgent(file, opts = {}) {
+  return dropFile(file, opts)
+}
+
+export function takeFromAgent(link, opts = {}) {
+  return takeDrop(link, opts)
+}
+
+export function guardPiTool(payload) {
+  return inspectPublicUpload(payload)
+}

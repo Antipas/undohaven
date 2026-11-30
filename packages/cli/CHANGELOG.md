@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+`undohaven drop` and `undohaven take`. No login. No version bump in this change.
+
 ## 0.1.14
 
 Plugin restore reads the plugin list from the encrypted manifest when the local record no longer carries it. Depends on undohaven-core 0.1.15.

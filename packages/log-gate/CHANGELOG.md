@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+The readme states that this gate does not see shell uploads to public temp hosts. Use `undohaven drop` for those files. No version bump in this change.
+
 ## 0.1.7
 
 The Chinese audit line links to `https://undohaven.com/zh/pricing`. The English line stays on `https://undohaven.com/pricing`.

@@ -18,6 +18,8 @@ import {
   scanGuard,
   uploadPendingLocal,
   watchStorages,
+  dropFile,
+  takeDrop,
 } from 'undohaven-core'
 import { publicKeyFields, establishKeys, unlockPassphrase } from 'undohaven-core'
 import { CloudClient } from 'undohaven-core'
@@ -359,4 +361,5 @@ export function apply(ctx, config) {
   }
 }
 
+export { dropFile, takeDrop }
 export default { name, inject, Config, apply }

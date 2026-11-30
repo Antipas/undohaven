@@ -34,6 +34,8 @@ The plugin adds three tools the model (or you, by asking) can call:
 | `undohaven_snapshot` | Save a snapshot now. Skipped if nothing changed since the last one. |
 | `undohaven_list` | List snapshots for this project, oldest first. |
 | `undohaven_undo` | Restore the latest snapshot that differs from what is on disk, or the `id` you pass. The current state is saved first as a `pre-undo` snapshot, so an undo can be undone. |
+| `undohaven_drop` | Seal one file on this machine and upload ciphertext. No account. The key is in the returned link fragment. Default expiry is 1 hour. |
+| `undohaven_take` | Decrypt a drop link locally. Pass the full URL, including `#k=`. |
 
 It also snapshots automatically:
 
