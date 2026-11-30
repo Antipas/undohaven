@@ -2,6 +2,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import Schema from '@deepseek-ai/schemastery'
 import { decideBlock } from './src/match.js'
+import { destinationClause, inspectDestination, requestHostDecision } from './src/official-host.js'
 import { authorize, ensureRouteToken, tokenBootstrapAllowed, TOKEN_HEADER } from './src/route-guard.js'
 
 export const name = 'log-gate'
@@ -27,11 +28,19 @@ export function currentRules(config = {}) {
   }
 }
 
-export function classifyLive(sessions, config) {
+export function uploadDecision({ mode, rules, cwd, destination, request }) {
+  const direct = requestHostDecision(request)
+  if (direct === 'block') return { blocked: true, reason: 'non-official-host' }
+  if (direct === 'allow') return decideBlock({ mode, rules, cwd })
+  if (destination?.action === 'block') return { blocked: true, reason: 'non-official-host' }
+  return decideBlock({ mode, rules, cwd })
+}
+
+export function classifyLive(sessions, config, destination) {
   const rules = currentRules(config)
   return [...sessions].map((session) => {
     const cwd = session?.header?.cwd || null
-    const decision = decideBlock({ ...rules, cwd })
+    const decision = uploadDecision({ ...rules, cwd, destination })
     return {
       id: session?.id || null,
       cwd,
@@ -41,14 +50,14 @@ export function classifyLive(sessions, config) {
   })
 }
 
-export function statusMessage(rows, config) {
+export function statusMessage(rows, config, destination) {
   const rules = currentRules(config)
   const blocked = rows.filter((row) => row.blocked).length
   const open = rows.length - blocked
-  if (rules.mode === 'all') {
-    return `dsh-log-gate: session-log upload is blocked for every live session (${blocked} blocked, ${open} still eligible). Telemetry is a separate switch. / 日志闸门：当前实时会话的官方会话日志上传都已拦住（拦住 ${blocked}，仍会上传 ${open}）。遥测是另一个开关。`
-  }
-  return `dsh-log-gate: listed rules, ${blocked} live session(s) blocked, ${open} still eligible. Unknown cwd is not blocked. / 日志闸门：按列出的规则，拦住 ${blocked} 个实时会话，${open} 个仍会上传。读不到 cwd 时不拦。`
+  const base = rules.mode === 'all'
+    ? `dsh-log-gate: session-log upload is blocked for every live session (${blocked} blocked, ${open} still eligible). Telemetry is a separate switch. / 日志闸门：当前实时会话的官方会话日志上传都已拦住（拦住 ${blocked}，仍会上传 ${open}）。遥测是另一个开关。`
+    : `dsh-log-gate: listed rules, ${blocked} live session(s) blocked, ${open} still eligible. Unknown cwd is not blocked. / 日志闸门：按列出的规则，拦住 ${blocked} 个实时会话，${open} 个仍会上传。读不到 cwd 时不拦。`
+  return destination ? `${base} ${destinationClause(destination)}` : base
 }
 
 function log(ctx, message) {
@@ -98,8 +107,14 @@ export function mount(connection, ctx, config, env = process.env) {
         const auth = authorize(request, token)
         if (!auth.ok) return denied(auth.code)
         const live = typeof ctx.sessions?.list === 'function' ? ctx.sessions.list() : []
-        const rows = classifyLive(live, config)
-        return jsonResponse(200, { ...currentRules(config), sessions: rows, message: statusMessage(rows, config) })
+        const destination = inspectDestination(ctx, env)
+        const rows = classifyLive(live, config, destination)
+        return jsonResponse(200, {
+          ...currentRules(config),
+          destination,
+          sessions: rows,
+          message: statusMessage(rows, config, destination),
+        })
       },
     }),
   ]
@@ -111,27 +126,53 @@ export function mount(connection, ctx, config, env = process.env) {
   }
 }
 
-export function apply(ctx, config = {}) {
+export function apply(ctx, config = {}, env = process.env) {
   const exclude = (request) => {
-    const session = ctx.sessions?.get?.(request.sessionId)
-    return decideBlock({ ...currentRules(config), cwd: session?.header?.cwd }).blocked
+    const session = ctx.sessions?.get?.(request?.sessionId)
+    return uploadDecision({
+      ...currentRules(config),
+      cwd: session?.header?.cwd,
+      destination: inspectDestination(ctx, env),
+      request,
+    }).blocked
   }
   const stop = ctx.sessionLogDeepSeek.registerExclusion(exclude)
-  const rows = classifyLive(typeof ctx.sessions?.list === 'function' ? ctx.sessions.list() : [], config)
-  log(ctx, statusMessage(rows, config))
-  let unmount = () => {}
-  const attach = (host) => {
-    if (typeof host?.connection?.fetch?.register === 'function') unmount = mount(host.connection, host, config) || (() => {})
+  const liveSessions = () => (typeof ctx.sessions?.list === 'function' ? ctx.sessions.list() : [])
+  let seen = null
+  const publish = () => {
+    const destination = inspectDestination(ctx, env)
+    const clause = destinationClause(destination)
+    if (clause === seen) return
+    seen = clause
+    const rows = classifyLive(liveSessions(), config, destination)
+    log(ctx, statusMessage(rows, config, destination))
   }
-  if (typeof ctx.connection?.fetch?.register === 'function') attach(ctx)
+  publish()
+  const listeners = []
+  if (typeof ctx.on === 'function') {
+    for (const event of ['loader/volatile-update', 'loader/config-update']) {
+      try {
+        const off = ctx.on(event, publish)
+        if (typeof off === 'function') listeners.push(off)
+      } catch {
+        /* this host has no loader events */
+      }
+    }
+  }
+  let unmount = () => {}
+  const attach = (connection) => {
+    if (typeof connection?.fetch?.register === 'function') unmount = mount(connection, ctx, config, env) || (() => {})
+  }
+  if (typeof ctx.connection?.fetch?.register === 'function') attach(ctx.connection)
   else if (typeof ctx.inject === 'function') {
     try {
-      ctx.inject(['connection'], (child) => { attach(child) })
+      ctx.inject(['connection'], (child) => { attach(child?.connection) })
     } catch {
       /* the status route is optional */
     }
   }
   return () => {
+    for (const off of listeners) off()
     unmount()
     return stop?.()
   }
