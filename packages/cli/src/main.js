@@ -46,7 +46,9 @@ import {
   loadPluginState,
   restoreOnePlugin,
   restorePluginState,
+  restorePreUpdateList,
   savePluginState,
+  updatePluginsOneByOne,
   saveKeyFile,
   unlockPassphrase,
   upgradeRuntime,
@@ -624,8 +626,77 @@ async function pluginsFromRecord(ctx, record) {
   return decryptManifest(record, dek).plugins || null
 }
 
+function pluginNames(positionals, from) {
+  return positionals.slice(from).filter((item) => typeof item === 'string')
+}
+
+async function runListedPluginUpdate(ctx, flags, names) {
+  const { tier } = await guardTier(ctx)
+  let dek = null
+  if (tier === 'pro') dek = (await loadDek(ctx.dataDir)).dek
+  const result = await updatePluginsOneByOne({
+    tier,
+    dek,
+    dataDir: ctx.dataDir,
+    dshHome: ctx.dshHome,
+    env: ctx.env,
+    profile: typeof flags.profile === 'string' ? flags.profile : undefined,
+    plugins: names,
+  })
+  const fixed = []
+  for (const row of result.restored || []) {
+    fixed.push(...(row.bundles || []), ...(row.enabled || []))
+  }
+  const wrote = [...new Set(fixed)]
+  const count = result.targets.length
+  emit(ctx, {
+    text: result.ok
+      ? bi(
+        `已逐个更新 ${count} 个插件。更新前的列表已加密保存。${wrote.length ? `写回 ${wrote.join(', ')}。` : '没有插件从列表里消失，也没有被关掉。'}`,
+        `Updated ${count} plugin${count === 1 ? '' : 's'}, one at a time. The pre-update list is encrypted. ${wrote.length ? `Wrote back ${wrote.join(', ')}.` : 'No plugin left the list or was disabled.'}`,
+      )
+      : bi(
+        `有的更新失败。bundle-in-use 会把插件从 dsh.profile.bundles 拿掉，或者关掉它。已按更新前的列表写回${wrote.length ? `：${wrote.join(', ')}` : ''}。`,
+        `An update failed. bundle-in-use removes a plugin from dsh.profile.bundles or disables it. Wrote the pre-update list back${wrote.length ? `: ${wrote.join(', ')}` : ''}.`,
+      ),
+    ok: result.ok,
+    capturedAt: result.capturedAt,
+    targets: result.targets,
+    results: result.results,
+    restored: result.restored,
+  })
+  return result.ok ? 0 : 1
+}
+
+async function runListedPluginRestore(ctx, flags) {
+  const { tier } = await guardTier(ctx)
+  let dek = null
+  if (tier === 'pro') dek = (await loadDek(ctx.dataDir)).dek
+  const result = await restorePreUpdateList({
+    tier,
+    dek,
+    dataDir: ctx.dataDir,
+    dshHome: ctx.dshHome,
+    profile: typeof flags.profile === 'string' ? flags.profile : undefined,
+  })
+  const profiles = [...new Set((result.restored || []).map((row) => row.profile))]
+  emit(ctx, {
+    text: bi(
+      `已写回更新前的插件列表${profiles.length ? `（${profiles.join(', ')}）` : ''}。版本号保持现在的。`,
+      `Wrote the pre-update plugin list back${profiles.length ? ` (${profiles.join(', ')})` : ''}. Versions stay as they are now.`,
+    ),
+    ok: true,
+    capturedAt: result.capturedAt,
+    restored: result.restored,
+  })
+  return 0
+}
+
 async function cmdPlugins(ctx, flags, positionals) {
   const action = positionals[0] || 'snapshot'
+  if (action === 'update') {
+    return runListedPluginUpdate(ctx, flags, pluginNames(positionals, 1))
+  }
   if (action === 'snapshot') {
     const state = await collectPluginState(ctx.dshHome)
     await savePluginState(ctx.dataDir, state)
@@ -638,6 +709,9 @@ async function cmdPlugins(ctx, flags, positionals) {
     return 0
   }
   if (action === 'diff' || action === 'restore') {
+    if (action === 'restore' && (flags['pre-update'] === true || flags['pre-update'] === 'true')) {
+      return runListedPluginRestore(ctx, flags)
+    }
     const saved = flags.from
       ? await pluginsFromRecord(ctx, await readSnapshotRecord(ctx.dataDir, flags.from))
       : await loadPluginState(ctx.dataDir)
@@ -660,7 +734,11 @@ async function cmdPlugins(ctx, flags, positionals) {
     })
     return 0
   }
-  throw new HouhuiError('bad_plugins', '用法：undohaven plugins snapshot|restore|diff', 'Usage: undohaven plugins snapshot, restore, or diff')
+  throw new HouhuiError(
+    'bad_plugins',
+    '用法：undohaven plugins snapshot|restore|diff|update [plugin...]，或 undohaven plugins restore --pre-update',
+    'Usage: undohaven plugins snapshot, restore, diff, or update [plugin...], or undohaven plugins restore --pre-update',
+  )
 }
 
 async function cmdS3Keys(ctx, flags, positionals) {
@@ -735,6 +813,16 @@ async function cmdRescue(ctx, flags, positionals) {
 
 async function cmdGuard(ctx, flags, positionals) {
   const action = positionals[0] || 'scan'
+  if (action === 'plugins') {
+    const sub = positionals[1]
+    if (sub === 'update') return runListedPluginUpdate(ctx, flags, pluginNames(positionals, 2))
+    if (sub === 'restore') return runListedPluginRestore(ctx, flags)
+    throw new HouhuiError(
+      'bad_plugins',
+      '用法：undohaven guard plugins update [plugin...] [--profile name] | undohaven guard plugins restore',
+      'Usage: undohaven guard plugins update [plugin...] [--profile name], or undohaven guard plugins restore',
+    )
+  }
   const { tier, apiBase } = await guardTier(ctx)
   if (action === 'block') {
     const spec = positionals[1] || ''
@@ -862,9 +950,12 @@ function help() {
     'undohaven funnel on|off|status',
     'undohaven storage show | reset | set dir <path> | set s3 --endpoint --bucket --access-key-id',
     'undohaven s3 keys create|list|revoke',
-    'undohaven plugins snapshot|restore|diff',
+    'undohaven plugins snapshot|restore|diff|update [plugin...] [--profile name]',
+    'undohaven plugins restore --pre-update',
     'undohaven rescue [list] | undohaven rescue --to <id>',
     'undohaven guard scan|diff|history <plugin>|rollback <plugin> [--to <snapshot|version>]|block [name@version]',
+    'undohaven guard plugins update [plugin...] [--profile name] | undohaven guard plugins restore',
+    'Guard on Pro updates one plugin at a time. If bundle-in-use removes it from dsh.profile.bundles or disables it, the pre-update list is written back. dshmarket does not check after an update.',
     'undohaven migrate-machine --to <id>',
     'undohaven upgrade <version>',
     'undohaven export --local <file>',

@@ -108,6 +108,11 @@ test('plugin pins the previous runtime version and serves loopback routes', asyn
     body: JSON.stringify({ id: 'snap_abc', scope: 'session', session: 'sess-1' }),
   }))
   assert.match((await one.json()).command, /--scope session --session sess-1/)
+  const list = await ctx.connection.routes.find((route) => route.path === '/api/undohaven/plugins/restore-list').fetch(local('http://127.0.0.1/api/undohaven/plugins/restore-list', {
+    method: 'POST',
+  }))
+  assert.equal(list.status, 403)
+  assert.equal((await list.json()).error, 'pro_required')
   unmount()
   await runtime.shutdown()
   await rm(root, { recursive: true, force: true })
@@ -152,4 +157,7 @@ test('client bundle registers a settings tab', async () => {
   assert.match(registered[0].label, /后悔药/)
   assert.match(code, /Restore only scheduled tasks/)
   assert.match(code, /Restore this session/)
+  assert.match(code, /Restore the pre-update list/)
+  assert.match(code, /bundle-in-use/)
+  assert.match(code, /dshmarket/)
 })
