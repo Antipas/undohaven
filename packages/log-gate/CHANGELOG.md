@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+Session-log upload is omitted when a mounted DeepSeek Messages route resolves to a host other than `api.deepseek.com`. The resolved URL is the route `baseURL`, then `DEEPSEEK_BASE_URL`, then `https://api.deepseek.com/anthropic`. An unreadable destination, or `DEEPSEEK_BASE_URL` seen without the loader, is warned and the upload still proceeds.
+
 ## 0.1.7
 
 The Chinese audit line links to `https://undohaven.com/zh/pricing`. The English line stays on `https://undohaven.com/pricing`.

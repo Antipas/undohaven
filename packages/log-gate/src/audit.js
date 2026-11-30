@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { zstdDecompressSync } from 'node:zlib'
 import { decideBlock } from './match.js'
+import { BASE_URL_ENV, OFFICIAL_MESSAGES_ROOT, isSessionLogRoute, readDotEnvValue, resolveVisibleDestinations } from './official-host.js'
 
 const SESSION_LOG = /^session(?:\.v\d+)?\.jsonl(?:\.zstd)?$/
 const READ_LIMIT = 32 * 1024 * 1024
@@ -32,6 +33,8 @@ export function readPatchPlugins(text) {
     }
     if (!current) continue
     if (/^\s+disabled:\s*true\s*$/.test(line)) current.disabled = true
+    const pluginName = line.match(/^\s+name:\s*['"]?([@A-Za-z0-9_./-]+)['"]?\s*$/)
+    if (pluginName && !inConfig) current.name = pluginName[1]
     if (/^\s+config:\s*$/.test(line)) {
       inConfig = true
       inRules = false
@@ -45,6 +48,8 @@ export function readPatchPlugins(text) {
     }
     const enabled = line.match(/^\s+enabled:\s*(true|false)\s*$/)
     if (enabled) current.config.enabled = enabled[1] === 'true'
+    const baseURL = line.match(/^\s+baseURL:\s*['"]?(\S+?)['"]?\s*$/)
+    if (baseURL) current.config.baseURL = baseURL[1]
     const mode = line.match(/^\s+mode:\s*['"]?([A-Za-z0-9_-]+)['"]?\s*$/)
     if (mode && !mode[1].startsWith('!!')) current.config.mode = mode[1]
     if (/^\s+rules:\s*$/.test(line)) {
@@ -196,6 +201,37 @@ function uploadSwitch(plugins) {
   return { enabled: true, source: 'default' }
 }
 
+const SHIPPED_MESSAGE_ROUTES = ['llm-deepseek', 'llm-deepseek-account']
+
+function messagesRoutes(plugins) {
+  const byId = new Map()
+  for (const row of plugins) {
+    const entry = { options: { id: row.id, name: row.name, disabled: row.disabled } }
+    if (!isSessionLogRoute(entry)) continue
+    byId.set(row.id, row)
+  }
+  for (const id of SHIPPED_MESSAGE_ROUTES) {
+    if (!byId.has(id)) byId.set(id, { id, name: '', disabled: false, config: {}, assumed: true })
+  }
+  const routes = []
+  for (const row of byId.values()) {
+    if (row.disabled) continue
+    routes.push({
+      id: row.id,
+      name: row.name || '',
+      baseURL: typeof row.config?.baseURL === 'string' ? row.config.baseURL : undefined,
+    })
+  }
+  return routes
+}
+
+async function configuredEnvBaseURL(dshHome, env) {
+  const fromProcess = typeof env?.[BASE_URL_ENV] === 'string' ? env[BASE_URL_ENV].trim() : ''
+  if (fromProcess) return fromProcess
+  const text = await readMaybe(join(dshHome, '.env'))
+  return readDotEnvValue(text)
+}
+
 function gateConfig(plugins) {
   const row = lastPlugin(plugins, 'log-gate')
   if (!row || row.disabled) return { installed: false, mode: null, rules: [] }
@@ -228,17 +264,20 @@ export async function auditHome(opts = {}) {
   const upload = uploadSwitch(merged)
   const gate = gateConfig(merged)
   const telemetry = telemetryReport(env, merged)
+  const destination = resolveVisibleDestinations(messagesRoutes(merged), await configuredEnvBaseURL(dshHome, env))
   const sessionsRoot = join(dshHome, 'sessions')
   const sessions = await inspectSessions(sessionsRoot)
   const classified = sessions.map((session) => {
     if (session.unreadable) return { ...session, blocked: null }
     const decision = decideBlock({ mode: gate.installed ? gate.mode : 'off', rules: gate.rules, cwd: session.cwd })
-    const blocked = gate.installed ? decision.blocked : false
+    const heldByHost = gate.installed && destination.action === 'block'
+    const blocked = heldByHost || (gate.installed ? decision.blocked : false)
     let catchUp = 'none'
     if (session.pending && !upload.enabled) catchUp = 'held-by-official-switch'
+    else if (session.pending && heldByHost) catchUp = 'held-by-host'
     else if (session.pending && blocked) catchUp = 'held-by-gate'
     else if (session.pending) catchUp = 'would-upload'
-    return { ...session, blocked, reason: decision.reason, catchUp }
+    return { ...session, blocked, reason: heldByHost ? 'non-official-host' : decision.reason, catchUp }
   })
   const [homeSize, sessionSize, agentsSize, anon] = await Promise.all([
     dirSize(dshHome),
@@ -253,6 +292,7 @@ export async function auditHome(opts = {}) {
     upload,
     telemetry,
     gate,
+    destination,
     sizes: {
       dshHome: homeSize,
       sessions: sessionSize,
@@ -263,6 +303,34 @@ export async function auditHome(opts = {}) {
   }
 }
 
+function renderDestination(report) {
+  const destination = report.destination
+  if (!destination) return []
+  const where = destination.labels?.length ? destination.labels.join('; ') : OFFICIAL_MESSAGES_ROOT
+  if (destination.action === 'block') {
+    if (report.gate?.installed) {
+      return [
+        `Session-log host ${where} is outside the official API allowlist. A running dsh-log-gate omits that upload for every live session.`,
+        `会话日志主机 ${where} 不在官方 API 允许名单里。正在运行的 dsh-log-gate 会为每个实时会话跳过这次上传。`,
+      ]
+    }
+    return [
+      `Session-log host ${where} is outside the official API allowlist. dsh-log-gate is not enabled, so the built-in upload still sends the session log there.`,
+      `会话日志主机 ${where} 不在官方 API 允许名单里。dsh-log-gate 没有启用，内置上传仍会把会话日志发到那里。`,
+    ]
+  }
+  if (destination.action === 'warn') {
+    return [
+      `Session-log host is unconfirmed (${where}). The built-in upload still sends the log.`,
+      `会话日志主机未能确认（${where}）。内置上传仍会发送日志。`,
+    ]
+  }
+  return [
+    `Session-log host: official API (${where}).`,
+    `会话日志主机：官方 API（${where}）。`,
+  ]
+}
+
 export function renderReport(report) {
   const lines = []
   lines.push('dsh-log-gate audit / 本机数据去向体检')
@@ -271,6 +339,7 @@ export function renderReport(report) {
   lines.push('')
   lines.push(`Official session-log upload: ${report.upload.enabled ? 'on' : 'off'} (${report.upload.source})`)
   lines.push(`官方会话日志上传：${report.upload.enabled ? '开' : '关'}（${report.upload.source}）`)
+  lines.push(...renderDestination(report))
   lines.push(`Telemetry mode on disk: ${report.telemetry.patchMode || 'not set'}; env DSH_TELEMETRY_MODE=${report.telemetry.envMode || 'unset'}; DSH_TELEMETRY_DISABLED=${report.telemetry.disabledEnv ? 'set' : 'unset'}`)
   lines.push(report.telemetry.note)
   lines.push('')
