@@ -16,6 +16,7 @@ import {
   saveConfig,
   pinSnapshot,
   scanGuard,
+  restorePreUpdateList,
   uploadPendingLocal,
   watchStorages,
 } from 'undohaven-core'
@@ -224,6 +225,23 @@ export function mount(connection, runtime) {
     const snap = await runtime.snapshot('manual')
     return jsonResponse(200, { ok: !snap.cloudError, id: snap.id, bytes: snap.bytes, cloud: snap.cloud, error: runtime.lastError })
   })))
+  stops.push(route('/api/undohaven/plugins/restore-list', ['POST'], 'buffered', guarded(async () => {
+    const paths = pathsOf()
+    const access = await pluginListAccess(paths.dataDir)
+    try {
+      const result = await restorePreUpdateList({ ...access, dshHome: paths.dshHome })
+      return jsonResponse(200, {
+        ok: true,
+        capturedAt: result.capturedAt,
+        restored: result.restored,
+        zh: '已把更新前的插件列表和启用状态写回。版本号保持现在的。',
+        en: 'Wrote the pre-update plugin list and enabled state back. Versions stay as they are now.',
+      })
+    } catch (error) {
+      const status = error.code === 'pro_required' ? 403 : (error.code === 'no_plugin_list' ? 404 : 400)
+      return jsonResponse(status, { ok: false, error: error.code || 'error', zh: error.zh || error.message, en: error.en || error.message })
+    }
+  })))
   stops.push(route('/api/undohaven/restore-plan', ['POST'], 'buffered', guarded(async (request) => {
     const body = await readJson(request)
     const scope = ['sessions', 'storages', 'config', 'all', 'tasks', 'session'].includes(body.scope) ? body.scope : 'all'
@@ -308,6 +326,29 @@ export function mount(connection, runtime) {
       if (result && typeof result.then === 'function') result.catch(() => {})
     }
   }
+}
+
+async function pluginListAccess(dataDir) {
+  let tier = 'free'
+  let dek = null
+  try {
+    const { cloud } = await cloudFromConfig(dataDir)
+    if (cloud) {
+      const account = await cloud.account()
+      if (account.plan === 'pro' || account.features?.guardRealtime) tier = 'pro'
+    }
+  } catch {
+    tier = 'free'
+  }
+  if (tier === 'pro') {
+    try {
+      dek = (await loadDek(dataDir)).dek
+    } catch (error) {
+      if (error.code === 'locked') throw error
+      tier = 'free'
+    }
+  }
+  return { tier, dek, dataDir }
 }
 
 async function guardInstalled(runtime) {

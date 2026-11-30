@@ -71,6 +71,14 @@
             return refreshList()
           }).finally(function () { setBusy(false) })
         }
+        function restorePluginList() {
+          setBusy(true)
+          fetch('/api/undohaven/plugins/restore-list', { method: 'POST', headers: authHeaders() }).then(function (res) { return res.json() }).then(function (body) {
+            setMessage((body.zh || body.error || '') + ' / ' + (body.en || ''))
+          }).catch(function (error) {
+            setMessage(String(error.message || error))
+          }).finally(function () { setBusy(false) })
+        }
         function planRestore(id, scope) {
           var body = { id: id, scope: scope || 'all' }
           if (body.scope === 'session') {
@@ -140,6 +148,11 @@
           status && status.lastError ? React.createElement('p', null, status.lastError) : null,
           message ? React.createElement('p', null, message) : null,
           React.createElement('button', { type: 'button', disabled: busy, onClick: backup }, '立即备份 / Back up now'),
+          React.createElement('p', null, bi(
+            'dsh 0.2.2-rc.5 批量更新插件可能报 bundle-in-use。之后插件会从 package.json 的 dsh.profile.bundles 里消失，或者被关掉。npm 就算装回旧依赖，也不会把它放回列表。Guard 在更新前加密记下列表和启用状态，一次只更新一个，更新后核对并写回。命令：undohaven plugins update。也可以 undohaven plugins restore --pre-update。dshmarket 能一键更新，更新后不核对，也不能回到更新前的列表。这一项在现有专业版 Guard 里，没有新的价格。',
+            'On dsh 0.2.2-rc.5 a batch plugin update can throw bundle-in-use. The plugin then disappears from package.json dsh.profile.bundles or is left disabled. npm can reinstall the old dependency and the name still stays off the list. Guard encrypts the list and enabled state first, updates one plugin at a time, then checks and writes it back. Command: undohaven plugins update. Or: undohaven plugins restore --pre-update. dshmarket can update in one click; it does not check afterward and cannot restore the pre-update list. This is Guard on Pro, at the current price.'
+          )),
+          React.createElement('button', { type: 'button', disabled: busy, onClick: restorePluginList }, '恢复更新前的列表 / Restore the pre-update list'),
           React.createElement('ul', null, rows.length ? rows : React.createElement('li', null, bi('还没有快照', 'No snapshots yet'))),
           React.createElement('label', null, bi('会话编号', 'Session id'),
             React.createElement('input', { value: sessionId, onChange: function (event) { setSessionId(event.target.value) }, style: { display: 'block', width: '100%', marginTop: '4px' } })),

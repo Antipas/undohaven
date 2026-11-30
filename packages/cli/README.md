@@ -24,6 +24,8 @@ If dsh will not start, `undohaven rescue` lists local snapshots and `undohaven r
 
 `undohaven guard history <plugin>` lists every recorded point for that plugin. `undohaven guard rollback <plugin> --to <snapshot-or-version>` puts that one package spec back. Pro is required for rollback. A scan or diff prints the plugin's declared capabilities, including `dshhub.permissions.network`, and what changed since the previous version. UndoHaven is an unofficial third-party tool compatible with dsh. It is not affiliated with dsh's authors.
 
+`undohaven plugins update [plugin...] [--profile name]` (or `undohaven guard plugins update`) is Guard on Pro, at the current price. Before it updates anything it encrypts the plugin list and each enabled/disabled flag, then it updates one plugin at a time. If `bundle-in-use` removes a name from `dsh.profile.bundles` or disables it, that name and flag are written back. Versions that are still installed stay. `undohaven plugins restore --pre-update` (or `undohaven guard plugins restore`) writes the whole pre-update list back. dshmarket can update in one click. It does not check the list afterward and it cannot restore the pre-update list.
+
 Losing both the passphrase and the recovery code means the encrypted copy cannot be opened. There is no reset.
 
 Homepage: https://undohaven.com/

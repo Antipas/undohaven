@@ -94,3 +94,14 @@ export {
   restorePluginState,
   savePluginState,
 } from './plugins.js'
+export {
+  PLUGIN_LIST_FILE,
+  loadPluginList,
+  pluginLoss,
+  reconcilePluginList,
+  restorePreUpdateList,
+  runPluginUpdate,
+  snapshotPluginList,
+  updatePluginsOneByOne,
+  updateTargets,
+} from './plugin-list.js'
