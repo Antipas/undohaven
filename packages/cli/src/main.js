@@ -35,6 +35,9 @@ import {
   scanGuard,
   rollbackGuard,
   listPluginHistory,
+  inspectCrashGuard,
+  disableCrashPlugin,
+  rollbackCrashPlugin,
   matchBlock,
   loadBlocklist,
   ROLLBACK_LIMIT,
@@ -766,6 +769,68 @@ async function cmdGuard(ctx, flags, positionals) {
     emit(ctx, { text: lines.join('\n') || bi('还没有这个插件的回滚点。', 'No rollback points for this plugin yet.'), history })
     return 0
   }
+  if (action === 'crash' || action === 'crashes') {
+    const sub = positionals[1] || 'status'
+    const name = positionals[2]
+    const logDir = typeof flags['log-dir'] === 'string' ? flags['log-dir'] : undefined
+    const listed = flags['log-file']
+    const files = (Array.isArray(listed) ? listed : (typeof listed === 'string' ? [listed] : [])).map((file) => ({
+      name: String(file).split(/[\\/]/).pop(),
+      path: resolve(file),
+    }))
+    if (sub === 'disable' || sub === 'rollback') {
+      if (!name) {
+        throw new HouhuiError(
+          'need_plugin',
+          `用法：undohaven guard crash ${sub} <plugin>`,
+          `Usage: undohaven guard crash ${sub} <plugin>`,
+        )
+      }
+      if (sub === 'disable') {
+        const result = await disableCrashPlugin({ tier, dataDir: ctx.dataDir, dshHome: ctx.dshHome, name })
+        emit(ctx, { text: bi(result.zh, result.en), ...result })
+        return 0
+      }
+      const result = await rollbackCrashPlugin({
+        tier,
+        dataDir: ctx.dataDir,
+        name,
+        applyPlugin: async ({ id }) => {
+          const record = await readSnapshotRecord(ctx.dataDir, id)
+          const plugins = await pluginsFromRecord(ctx, record)
+          if (!plugins) throw new HouhuiError('no_plugin_state', '这份快照没有插件清单。', 'This snapshot has no plugin list.')
+          const changed = await restoreOnePlugin(ctx.dshHome, plugins, name)
+          return { id, scope: 'plugin', changed }
+        },
+      })
+      emit(ctx, {
+        text: bi(
+          `已从 ${result.id} 恢复 ${name} 在更新前保留的声明。${result.limitation}`,
+          `Restored the retained pre-update spec for ${name} from ${result.id}. ${result.limitation}`,
+        ),
+        ...result,
+      })
+      return 0
+    }
+    if (sub !== 'status') {
+      throw new HouhuiError('bad_guard', '用法：undohaven guard crash [status|disable <plugin>|rollback <plugin>]', 'Usage: undohaven guard crash [status|disable <plugin>|rollback <plugin>]')
+    }
+    const result = await inspectCrashGuard({
+      tier,
+      dataDir: ctx.dataDir,
+      dshHome: ctx.dshHome,
+      env: ctx.env,
+      logDir,
+      files,
+    })
+    const lines = result.prompts.map((prompt) => `${prompt.zh}\n${prompt.en}\nundohaven guard crash disable '${prompt.plugin}'${prompt.rollback ? `\nundohaven guard crash rollback '${prompt.plugin}'` : ''}`)
+    emit(ctx, {
+      text: lines.join('\n\n') || bi('没有插件在 24 小时内被归因两次或以上。', 'No plugin was attributed twice or more in the last 24 hours.'),
+      prompts: result.prompts,
+      reports: result.reports,
+    })
+    return 0
+  }
   if (action === 'rollback') {
     const name = positionals[1]
     if (!name) throw new HouhuiError('need_plugin', '用法：undohaven guard rollback <plugin> [--to <snapshot|version>]', 'Usage: undohaven guard rollback <plugin> [--to <snapshot|version>]')
@@ -790,6 +855,15 @@ async function cmdGuard(ctx, flags, positionals) {
   }
   if (action === 'diff' && tier !== 'pro') {
     throw new HouhuiError('pro_required', '能力差异是专业版功能。免费版仍有基线扫描和每周名单。https://undohaven.com/zh/pricing?utm_source=cli', 'Capability diff is a Pro feature. Free still has the baseline scan and the weekly blocklist. https://undohaven.com/pricing?utm_source=cli', { exitCode: 4 })
+  }
+  let crash = null
+  if (tier === 'pro') {
+    try {
+      const logDir = typeof flags['log-dir'] === 'string' ? flags['log-dir'] : undefined
+      crash = await inspectCrashGuard({ tier, dataDir: ctx.dataDir, dshHome: ctx.dshHome, env: ctx.env, logDir })
+    } catch {
+      crash = null
+    }
   }
   let dek = null
   if (tier === 'pro') {
@@ -821,9 +895,10 @@ async function cmdGuard(ctx, flags, positionals) {
     `tier ${result.tier}`,
     ...result.blocked.map((item) => `blocked ${item.name}@${item.version} ${item.advisory.url}`),
     ...result.changes.map((item) => formatGuardChange(item)),
+    ...(crash?.prompts || []).map((prompt) => `${prompt.en} undohaven guard crash disable '${prompt.plugin}'`),
     ROLLBACK_LIMIT,
   ]
-  emit(ctx, { text: lines.filter(Boolean).join('\n'), tier: result.tier, blocked: result.blocked, changes: result.changes })
+    emit(ctx, { text: lines.filter(Boolean).join('\n'), tier: result.tier, blocked: result.blocked, changes: result.changes, prompts: crash?.prompts || [] })
   return result.blocked.length ? 1 : 0
 }
 
@@ -901,6 +976,8 @@ function help() {
     'undohaven plugins snapshot|restore|diff',
     'undohaven rescue [list] | undohaven rescue --to <id>',
     'undohaven guard scan|diff|history <plugin>|rollback <plugin> [--to <snapshot|version>]|block [name@version]',
+    'undohaven guard crash [status] [--log-dir DIR] [--log-file FILE]',
+    'undohaven guard crash disable <plugin> | undohaven guard crash rollback <plugin>',
     'undohaven drop <file> [--hours 1|6|24|48]',
     'undohaven take <url> [--output path]',
     'undohaven migrate-machine --to <id>',

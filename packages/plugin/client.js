@@ -64,6 +64,17 @@
           }).catch(function (error) { setMessage(String(error.message || error)) })
         }, [])
 
+        function crashAct(action, pluginName) {
+          setBusy(true)
+          fetch('/api/undohaven/crash/' + action, {
+            method: 'POST',
+            headers: authHeaders({ 'content-type': 'application/json' }),
+            body: JSON.stringify({ name: pluginName }),
+          }).then(function (res) { return res.json() }).then(function (body) {
+            setMessage((body.zh || '') + ' / ' + (body.en || ''))
+            return refresh()
+          }).finally(function () { setBusy(false) })
+        }
         function backup() {
           setBusy(true)
           fetch('/api/undohaven/snapshot', { method: 'POST', headers: authHeaders() }).then(function (res) { return res.json() }).then(function (body) {
@@ -114,6 +125,40 @@
             .finally(function () { setBusy(false) })
         }
 
+        var crashes = status && status.crashes
+        var crashNodes = []
+        if (crashes && crashes.code === 'pro_required') {
+          crashNodes.push(React.createElement('p', { key: 'pro' }, (crashes.zh || '') + ' / ' + (crashes.en || '')))
+        } else if (crashes && crashes.prompts && crashes.prompts.length) {
+          crashNodes.push(React.createElement('p', { key: 'brand' }, bi(
+            '非官方第三方，与 DeepSeek 无关。下面的插件在 24 小时内多次导致桌面宿主退出。',
+            'Unofficial third-party, not affiliated with DeepSeek. These plugins were blamed for repeated desktop host exits in the last 24 hours.'
+          )))
+          for (var ci = 0; ci < crashes.prompts.length; ci += 1) {
+            (function (prompt) {
+              var buttons = [
+                React.createElement('button', {
+                  key: 'disable',
+                  type: 'button',
+                  disabled: busy,
+                  onClick: function () { crashAct('disable', prompt.plugin) },
+                }, '禁用这个插件 / Disable this plugin'),
+              ]
+              if (prompt.rollback) {
+                buttons.push(' ')
+                buttons.push(React.createElement('button', {
+                  key: 'rollback',
+                  type: 'button',
+                  disabled: busy,
+                  onClick: function () { crashAct('rollback', prompt.plugin) },
+                }, '回滚到更新前保留的版本 / Roll back to the retained version'))
+              }
+              crashNodes.push(React.createElement('div', { key: prompt.plugin },
+                React.createElement('p', null, (prompt.zh || '') + ' ' + (prompt.en || '')),
+                React.createElement('p', null, buttons)))
+            })(crashes.prompts[ci])
+          }
+        }
         var rows = (snapshots || []).slice(-12).reverse().map(function (row) {
           return React.createElement('li', { key: row.id, style: { margin: '8px 0' } },
             React.createElement('code', null, row.id),
@@ -139,6 +184,7 @@
           status && status.upgrade ? React.createElement('p', null, (status.upgrade.zh || '') + ' / ' + (status.upgrade.en || '') + ' https://undohaven.com/pricing?utm_source=plugin') : null,
           status && status.lastError ? React.createElement('p', null, status.lastError) : null,
           message ? React.createElement('p', null, message) : null,
+          crashNodes.length ? React.createElement('div', null, crashNodes) : null,
           React.createElement('button', { type: 'button', disabled: busy, onClick: backup }, '立即备份 / Back up now'),
           React.createElement('ul', null, rows.length ? rows : React.createElement('li', null, bi('还没有快照', 'No snapshots yet'))),
           React.createElement('label', null, bi('会话编号', 'Session id'),

@@ -107,6 +107,27 @@ export {
   scanGuard,
 } from './guard.js'
 export {
+  CRASH_REPEAT,
+  CRASH_REPORT_NAME,
+  CRASH_WINDOW_MS,
+  DESKTOP_PACKAGE_DIR,
+  DESKTOP_PRODUCT_NAME,
+  attributeCrash,
+  crashLogCandidates,
+  crashProRequired,
+  disableCrashPlugin,
+  extractFramePaths,
+  inspectCrashGuard,
+  isOfficialPackage,
+  isSelfPackage,
+  packagesInPath,
+  previousRetainedPoint,
+  readCrashHistory,
+  repeatedCrashes,
+  rollbackCrashPlugin,
+  timeFromCrashName,
+} from './crash-guard.js'
+export {
   applyDisabledFlags,
   collectPluginState,
   diffPluginState,
