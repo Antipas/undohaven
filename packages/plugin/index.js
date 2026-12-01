@@ -16,12 +16,16 @@ import {
   saveConfig,
   pinSnapshot,
   scanGuard,
+  inspectCrashGuard,
+  disableCrashPlugin,
+  rollbackCrashPlugin,
+  crashProRequired,
   uploadPendingLocal,
   watchStorages,
   dropFile,
   takeDrop,
 } from 'undohaven-core'
-import { publicKeyFields, establishKeys, unlockPassphrase } from 'undohaven-core'
+import { publicKeyFields, establishKeys, unlockPassphrase, decryptManifest, readSnapshotRecord, restoreOnePlugin } from 'undohaven-core'
 import { CloudClient } from 'undohaven-core'
 
 export const name = 'undohaven'
@@ -210,6 +214,7 @@ export function mount(connection, runtime) {
         lastSnapshot: runtime.lastSnapshot,
         lastError: runtime.lastError,
         upgrade: prompts.upgrade || null,
+        crashes: await crashSection(runtime),
         zh: unlocked ? '已解锁' : '未解锁，先在这里或命令行登录',
         en: unlocked ? 'Unlocked' : 'Locked. Log in here or with the CLI',
       })
@@ -245,6 +250,57 @@ export function mount(connection, runtime) {
       en: 'Restore runs only after dsh has quit. Desktop fatal recovery can remove third-party plugins, so this step belongs to the standalone command.',
       command,
     })
+  })))
+  stops.push(route('/api/undohaven/crash/disable', ['POST'], 'buffered', guarded(async (request) => {
+    const body = await readJson(request)
+    const tier = await guardTier(runtime)
+    try {
+      const result = await disableCrashPlugin({
+        tier,
+        dataDir: runtime.paths().dataDir,
+        dshHome: runtime.paths().dshHome,
+        name: String(body.name || ''),
+      })
+      return jsonResponse(200, { ok: true, ...result })
+    } catch (error) {
+      if (error?.code === 'pro_required') error.status = 403
+      throw error
+    }
+  })))
+  stops.push(route('/api/undohaven/crash/rollback', ['POST'], 'buffered', guarded(async (request) => {
+    const body = await readJson(request)
+    const tier = await guardTier(runtime)
+    const name = String(body.name || '')
+    const paths = runtime.paths()
+    try {
+      const result = await rollbackCrashPlugin({
+        tier,
+        dataDir: paths.dataDir,
+        name,
+        applyPlugin: async ({ id }) => {
+          const record = await readSnapshotRecord(paths.dataDir, id)
+          const plugins = record?.plugins || (record?.encryptedManifest ? (await decryptManifest(record, (await loadDek(paths.dataDir)).dek)).plugins : null)
+          if (!plugins) {
+            const error = new Error('no plugin list')
+            error.code = 'no_plugin_state'
+            error.zh = '这份快照没有插件清单。'
+            error.en = 'This snapshot has no plugin list.'
+            throw error
+          }
+          const changed = await restoreOnePlugin(paths.dshHome, plugins, name)
+          return { id, scope: 'plugin', changed }
+        },
+      })
+      return jsonResponse(200, {
+        ok: true,
+        ...result,
+        zh: `已从 ${result.id} 恢复 ${name} 在更新前保留的声明。下次启动时生效。`,
+        en: `Restored the retained pre-update spec for ${name} from ${result.id}. It applies on the next launch.`,
+      })
+    } catch (error) {
+      if (error?.code === 'pro_required') error.status = 403
+      throw error
+    }
   })))
   stops.push(route('/api/undohaven/login/start', ['POST'], 'buffered', guarded(async (request) => {
     const body = await readJson(request)
@@ -312,6 +368,36 @@ export function mount(connection, runtime) {
   }
 }
 
+async function guardTier(runtime) {
+  const paths = runtime.paths()
+  try {
+    const { cloud } = await cloudFromConfig(paths.dataDir)
+    if (cloud) {
+      const account = await cloud.account()
+      if (account.plan === 'pro' || account.features?.guardRealtime) return 'pro'
+    }
+  } catch {
+    return 'free'
+  }
+  return 'free'
+}
+
+async function crashSection(runtime) {
+  const tier = await guardTier(runtime)
+  if (tier !== 'pro') {
+    const error = crashProRequired()
+    return { code: error.code, zh: error.zh, en: error.en }
+  }
+  try {
+    const paths = runtime.paths()
+    const result = await inspectCrashGuard({ tier, dataDir: paths.dataDir, dshHome: paths.dshHome, env: paths.env })
+    return { prompts: result.prompts }
+  } catch (error) {
+    if (error?.code === 'pro_required') return { code: error.code, zh: error.zh, en: error.en }
+    return { prompts: [], error: error.message }
+  }
+}
+
 async function guardInstalled(runtime) {
   const paths = runtime.paths()
   let tier = 'free'
@@ -340,6 +426,9 @@ async function guardInstalled(runtime) {
     createSnapshot: dek ? (plugin) => createSnapshot({ ...paths, dek, kind: 'pre-change', tags: ['guard', plugin.name] }) : null,
     pinSnapshot: dek ? (id) => pinSnapshot({ ...paths, dek }, id) : null,
   })
+  if (tier === 'pro') {
+    await inspectCrashGuard({ tier, dataDir: paths.dataDir, dshHome: paths.dshHome, env: paths.env })
+  }
 }
 
 export function apply(ctx, config) {
