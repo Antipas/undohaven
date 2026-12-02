@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.3
 
-`pi-undohaven drop` and `take`, and a warning when a tool call would upload a sensitive path to a public temp host. No version bump in this change.
+`pi-undohaven drop` and `take`, and a warning when a tool call would upload a sensitive path to a public temp host. Depends on undohaven-core 0.1.16.
 
 ## 0.1.2
 
