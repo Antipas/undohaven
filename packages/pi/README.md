@@ -20,9 +20,13 @@ pi-undohaven migrate --to <snapshot> --dest ~/.pi/agent
 pi-undohaven exclude sessions/scratch.jsonl
 pi-undohaven doctor
 pi-undohaven before pi-update
+pi-undohaven drop ./notes.txt
+pi-undohaven take 'https://undohaven.com/d/drop_…#k=…'
 ```
 
-Inside pi the same actions are `/undohaven`, `/undohaven list`, `/undohaven restore <id>`, `/undohaven exclude <path>`, and `/undohaven doctor`.
+Inside pi the same actions are `/undohaven`, `/undohaven list`, `/undohaven restore <id>`, `/undohaven exclude <path>`, `/undohaven doctor`, `/undohaven drop <file>`, and `/undohaven take <url>`.
+
+`drop` and `take` use the same `dropFile` / `takeDrop` as the CLI. No login. The key stays in the link fragment. A `tool_call` whose payload names a public temp host and a sensitive path shows a warning to use `undohaven drop` instead.
 
 `exclude` toggles a path. Secrets stay excluded either way.
 
@@ -38,4 +42,6 @@ Node 22.19 or newer.
 
 ## Server
 
-No new API. Cloud history uses the existing `POST /v1/snapshots` and chunk upload, with snapshot kind `manual` or `safety`. The encrypted manifest says `tool: pi-undohaven`.
+No new snapshot API. Cloud history uses the existing `POST /v1/snapshots` and chunk upload, with snapshot kind `manual` or `safety`. The encrypted manifest says `tool: pi-undohaven`.
+
+`drop` uses `POST /v1/drops`. The body is ciphertext. The response URL has no key.

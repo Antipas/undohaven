@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { diffCapabilities, hashDirectory, matchBlock, rollbackGuard, scanGuard, GUARD_SEED } from '../src/guard.js'
-import { entryFromOsv } from '../../server/src/guard-list.js'
 
 test('capability diff names shell, credentials, network, scripts, and domains', () => {
   const delta = diffCapabilities(
@@ -18,9 +17,17 @@ test('capability diff names shell, credentials, network, scripts, and domains', 
   assert.deepEqual(delta.domains, ['evil.example'])
 })
 
-test('the seed blocks dsh-plugin-blender-3d 0.2.1 and OSV malware entries', () => {
+test('the seed blocks dsh-plugin-blender-3d 0.2.1 and OSV malware entries', async (t) => {
   assert.equal(matchBlock(GUARD_SEED, 'dsh-plugin-blender-3d', '0.2.1').id, 'GHSA-c7hg-7rf4-q54h')
   assert.equal(matchBlock(GUARD_SEED, 'dsh-plugin-blender-3d', '0.2.0'), null)
+  let entryFromOsv
+  try {
+    ;({ entryFromOsv } = await import('../../server/src/guard-list.js'))
+  } catch (error) {
+    if (error?.code !== 'ERR_MODULE_NOT_FOUND') throw error
+    t.skip('packages/server is not in this checkout')
+    return
+  }
   const entry = entryFromOsv('dsh-plugin-blender-3d', {
     id: 'MAL-2026-18321',
     aliases: ['GHSA-c7hg-7rf4-q54h'],

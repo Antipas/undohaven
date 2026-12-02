@@ -27,7 +27,7 @@ test('OpenCode 1.x hooks: tools, session snapshot, before-tool snapshot, undo', 
   await withEnv(s.env, async () => {
     const options = { configDir: s.configDir, dataDir: s.dataDir }
     const hooks = await plugin.server({ directory: s.projectDir, worktree: s.projectDir }, options)
-    assert.deepEqual(Object.keys(hooks.tool).sort(), ['undohaven_list', 'undohaven_snapshot', 'undohaven_undo'])
+    assert.deepEqual(Object.keys(hooks.tool).sort(), ['undohaven_drop', 'undohaven_list', 'undohaven_snapshot', 'undohaven_take', 'undohaven_undo'])
     // Zod shape from @opencode-ai/plugin's tool.schema
     assert.equal(hooks.tool.undohaven_undo.args.id.safeParse(undefined).success, true)
     assert.equal(hooks.tool.undohaven_undo.args.id.safeParse(3).success, false)
@@ -77,7 +77,7 @@ test('OpenCode 2.x setup registers the tools and hooks through ctx', async () =>
   }
   await withEnv(s.env, async () => {
     await plugin.setup(ctx)
-    assert.deepEqual(tools.map((t) => t.name).sort(), ['undohaven_list', 'undohaven_snapshot', 'undohaven_undo'])
+    assert.deepEqual(tools.map((t) => t.name).sort(), ['undohaven_drop', 'undohaven_list', 'undohaven_snapshot', 'undohaven_take', 'undohaven_undo'])
     for (const t of tools) assert.equal(t.input.type, 'object')
     assert.deepEqual(Object.keys(hooks).sort(), ['session.prompt', 'tool.execute.before'])
     await hooks['session.prompt']({ sessionID: 'ses_a' })

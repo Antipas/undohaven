@@ -41,6 +41,22 @@ Versions in this tree:
 
 `npx undohaven init` creates a local key and the first encrypted snapshot. Local snapshots need no account; keys stay on the machine. Compatibility declared in the dsh plugin packages: dsh `>=0.2.1-rc.5 <0.3.0`, Node.js `>=24.9`. `undohaven-core` and `pi-undohaven` also run on Node >= 22.19.
 
+## Encrypted drop
+
+`undohaven drop <file>` is the one-command stand-in for a public temp host. It seals the file on this machine with the same AES-256-GCM as `packages/core/src/crypto.js`, uploads ciphertext only, and prints a link whose key is in the fragment (`#k=`). No account. Default life is 1 hour. `undohaven take <url>` writes the file back. The download request does not include the key.
+
+```bash
+node scripts/drop-dev.mjs
+node packages/cli/bin/undohaven.js drop ./notes.txt --api http://127.0.0.1:8787
+node packages/cli/bin/undohaven.js take 'http://127.0.0.1:8787/d/drop_…#k=…'
+```
+
+Quote the take URL so the shell keeps the fragment. Hours can be `1`, `6`, `24`, or `48`. Those windows are free. They are not a new plan. Stored ciphertext is at most 100 MB, padded to 64 KiB. One network can upload 8 drops and 100 MB per hour, and keep 200 MB live.
+
+`dsh-undohaven`, `pi-undohaven`, and `opencode-undohaven` call the same `dropFile` / `takeDrop`. OpenCode refuses a tool call that would send `~/.dsh`, `.env`, keys, or session logs to a public temp host and points at `undohaven drop`. `dsh-log-gate` does not see shell HTTP, and `undohaven doctor` does not either. The check is `inspectPublicUpload` in `undohaven-core`.
+
+The Worker handler is `packages/core/src/drop-worker.js`. Mount it on the existing Worker. Do not deploy a second Worker from this repo. Apply `migrations/drops.sql` by hand. `AUTO_MIGRATE` is off. Ciphertext uses the existing R2 bucket `undohaven-chunks` under `drops/<id>`.
+
 When dsh will not start, `undohaven rescue` lists local snapshots and `undohaven rescue --to <id>` writes that profile's `package.json`, `pnpm-lock.yaml`, and `cordis.patch.yml` back. `undohaven guard history <plugin>` lists recorded points. Pro can run `undohaven guard rollback <plugin> --to <snapshot-or-version>` to put one package spec back.
 
 `npx undohaven doctor` (and `undohaven doctor`) is a startup checkup that does not need dsh to be running. Without Pro it only reports. Pro repair takes an encrypted snapshot of the profile first; `undohaven doctor undo` writes that snapshot back. See `docs/doctor.md`.

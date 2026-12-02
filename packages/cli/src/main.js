@@ -53,6 +53,9 @@ import {
   saveKeyFile,
   unlockPassphrase,
   upgradeRuntime,
+  DROP_HINT,
+  dropFile,
+  takeDrop,
 } from 'undohaven-core'
 
 function parseArgs(argv) {
@@ -942,6 +945,39 @@ async function cmdTrial(ctx) {
   return 0
 }
 
+async function cmdDrop(ctx, flags, positionals) {
+  const file = positionals[0]
+  if (!file || file === true) throw new HouhuiError('need_file', '用法：undohaven drop <文件>', 'Usage: undohaven drop <file>')
+  const result = await dropFile(file, {
+    apiBase: ctx.apiBase || undefined,
+    expiryHours: flags.hours,
+    env: ctx.env,
+    headers: ctx.env.UNDOHAVEN_DROP_IP ? { 'cf-connecting-ip': ctx.env.UNDOHAVEN_DROP_IP } : undefined,
+  })
+  if (ctx.json) console.log(JSON.stringify({ ok: true, ...result }))
+  else {
+    console.log(result.url)
+    console.error(bi(DROP_HINT.zh, DROP_HINT.en))
+  }
+  return 0
+}
+
+async function cmdTake(ctx, flags, positionals) {
+  const link = positionals[0]
+  if (!link || link === true) throw new HouhuiError('need_link', '用法：undohaven take <链接>', 'Usage: undohaven take <url>')
+  const result = await takeDrop(link, {
+    apiBase: ctx.apiBase || undefined,
+    output: flags.output && flags.output !== true ? flags.output : undefined,
+    force: flags.force === true,
+  })
+  emit(ctx, {
+    text: bi(`已写入 ${result.path}（${result.bytes} 字节）`, `Wrote ${result.path} (${result.bytes} bytes)`),
+    ok: true,
+    ...result,
+  })
+  return 0
+}
+
 function help() {
   return [
     'UndoHaven / 后悔药',
@@ -962,6 +998,8 @@ function help() {
     'undohaven plugins snapshot|restore|diff',
     'undohaven rescue [list] | undohaven rescue --to <id>',
     'undohaven guard scan|diff|history <plugin>|rollback <plugin> [--to <snapshot|version>]|block [name@version]',
+    'undohaven drop <file> [--hours 1|6|24|48]',
+    'undohaven take <url> [--output path]',
     'undohaven migrate-machine --to <id>',
     'undohaven upgrade <version>',
     'undohaven export --local <file>',
@@ -996,6 +1034,8 @@ export async function main(argv = process.argv) {
     if (command === 'rescue') return await cmdRescue(ctx, flags, positionals)
     if (command === 'guard') return await cmdGuard(ctx, flags, positionals)
     if (command === 'trial') return await cmdTrial(ctx)
+    if (command === 'drop') return await cmdDrop(ctx, flags, positionals)
+    if (command === 'take') return await cmdTake(ctx, flags, positionals)
     if (command === 'startup') {
       const { cloud } = await cloudFor(ctx)
       const result = await onRuntimeStart({

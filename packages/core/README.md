@@ -8,6 +8,10 @@ It chunks a dsh home, encrypts the chunks on the machine, and restores them. The
 
 Homepage: https://undohaven.com/
 
+## Encrypted drop
+
+`dropFile` and `takeDrop` seal one file with `seal(..., { compress: false })`, pad it with the 64 KiB `UHVP` pad, and upload ciphertext to `POST /v1/drops`. The key is appended locally as `#k=`. `GET /v1/drops/:id` returns ciphertext. `GET /d/:id` is the browser page. It reads the fragment and does not send it. `inspectPublicUpload` flags a command that names both a public temp host and a sensitive path (`~/.dsh`, `.env`, keys, session logs).
+
 ## dsh compatibility
 
 The engine snapshots and restores a dsh home as bytes. Checked against dsh 0.2.2-rc.5 and session-workspace-root: session logs, `header.cwd`, and workspace paths are not rewritten. Restore drops `tool-working-directory` and `@deepseek-ai/dsh-tool-working-directory` so the profile loads on 0.2.2-rc.3 and later, and keeps the `working-directory` Host service. An older dsh that does not know `workspace-root/change` refuses a log that contains it. This package does not move the workspace root.

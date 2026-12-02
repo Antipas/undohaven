@@ -45,6 +45,7 @@ The session-log plugin (config id `session-log-deepseek`) exposes `registerExclu
 - 遥测（`session-telemetry-otel`，默认 `FEEDBACK_ONLY`）是另一个开关。这个插件不动它。
 - 拦住不会删日志，也不会写 `delivery-accepted`。之后关掉闸门或删掉规则，下一次官方 API 请求可能把当时没传的后缀补传上去。这是官方实现里的行为，不是额外的补传通道。
 - 不能保证桌面端一定渲染这个设置页。状态同时写在 dsh 日志里。
+- 看不到 shell 里的 `curl`。它不会拦住发往 tempfile.org、0x0.st、catbox.moe 这类公开临时网盘的请求。那种链接谁拿到谁都能下。要传敏感文件时用 `undohaven drop <file>`：本机加密，密钥在链接片段里。判断函数在 `undohaven-core` 的 `inspectPublicUpload`。OpenCode 插件会在工具调用前用它。这个闸门拿不到那次 HTTP。
 
 ## 体检
 
@@ -59,7 +60,7 @@ dsh-log-gate audit --json
 
 dsh-log-gate is an unofficial third party, compatible with dsh, and not affiliated with DeepSeek.
 
-- **Network.** The settings tab calls only the same-origin routes `/api/log-gate/token` and `/api/log-gate/status`. The audit report prints `https://undohaven.com/pricing?utm_source=log-gate` as a link. The plugin does not request that host.
+- **Network.** The settings tab calls only the same-origin routes `/api/log-gate/token` and `/api/log-gate/status`. The audit report prints `https://undohaven.com/pricing?utm_source=log-gate` as a link. The plugin does not request that host. It also does not see a shell `curl` to a public temp host. That check is `inspectPublicUpload` in `undohaven-core`. Use `undohaven drop <file>` for a sensitive file.
 - **Environment.** `dsh-log-gate audit` reads `DSH_HOME`, `DSH_AGENTS_HOME`, `DSH_TELEMETRY_DISABLED`, and `DSH_TELEMETRY_MODE`. The route token path can be overridden with `DSH_LOG_GATE_TOKEN_FILE`.
 - **Files.** The audit reads `cordis.patch.yml` under the dsh profiles directory and the local session logs under the dsh home. The route token file is mode `0600`. A browser call must send `x-undohaven-token`, and the `Origin` must be the loopback dsh host.
 - **Settings injection.** It registers one settings tab, `日志闸门 / Log gate`. It does not inject a system prompt and it does not override a `@deepseek-ai` bundle. `cordis.patch.yml` only inserts the `log-gate` row.

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+Tools `undohaven_drop` and `undohaven_take`. A tool call that would upload a sensitive path to a public temp host is refused. No version bump in this change.
+
 ## 0.1.0
 
 - First release. Tools `undohaven_snapshot`, `undohaven_list`, `undohaven_undo`.

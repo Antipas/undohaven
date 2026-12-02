@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { diagnosePi, listPi, migratePi, piAgentDir, restorePi, safetySnapshot, snapshotPi, toggleExclude, piDataDir } from '../src/index.js'
+import { diagnosePi, dropFromAgent, listPi, migratePi, piAgentDir, restorePi, safetySnapshot, snapshotPi, takeFromAgent, toggleExclude, piDataDir } from '../src/index.js'
 
 function flag(name) {
   const index = process.argv.indexOf(name)
@@ -21,9 +21,11 @@ function emit(payload) {
 
 try {
   if (!command || command === 'help') {
-    console.log(`pi-undohaven snapshot|list|restore|migrate|exclude|doctor|before
+    console.log(`pi-undohaven snapshot|list|restore|migrate|exclude|doctor|before|drop|take
 Unofficial third-party snapshots for pi. Not affiliated with pi's authors or DeepSeek.
-Keys stay on this machine. .env and credential files are never snapshotted.`)
+Keys stay on this machine. .env and credential files are never snapshotted.
+pi-undohaven drop <file> seals the file on this machine and prints a 1 hour link. No login.
+pi-undohaven take <url> writes the file. The key stays in the link fragment.`)
     process.exit(0)
   }
   if (command === 'snapshot') {
@@ -54,6 +56,16 @@ Keys stay on this machine. .env and credential files are never snapshotted.`)
   } else if (command === 'before') {
     const result = await safetySnapshot({ env, agentDir, projectDir, dataDir, reason: rest[0] || 'manual' })
     emit({ text: result.reused ? `reused ${result.id}` : result.id, ...result })
+  } else if (command === 'drop') {
+    const file = rest[0]
+    if (!file) throw new Error('pass a file')
+    const result = await dropFromAgent(file, { env, apiBase: flag('--api'), expiryHours: flag('--hours') })
+    emit({ text: `${result.url}\n${result.hint.en}`, ...result })
+  } else if (command === 'take') {
+    const link = rest[0]
+    if (!link) throw new Error('pass the full link')
+    const result = await takeFromAgent(link, { apiBase: flag('--api'), output: flag('--output') })
+    emit({ text: result.path, ...result })
   } else {
     throw new Error(`unknown command ${command}`)
   }

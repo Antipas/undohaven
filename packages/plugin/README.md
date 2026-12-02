@@ -14,6 +14,8 @@ dsh plugin --profile web add dsh-undohaven
 
 `cordis.patch.yml` inserts the `undohaven` row. A bare `- id:` looks for an entry that is not in the base profile, and dsh prints `entry "undohaven" not found`.
 
+An agent that would have curled a public temp host can run `undohaven drop <file>` with no login. This package re-exports `dropFile` and `takeDrop` from `undohaven-core`. It does not upload on its own, and it does not add a host literal.
+
 The launcher forwards `add` to pnpm in that profile. Homepage: https://undohaven.com/
 
 ## Capabilities a trust scan will see
