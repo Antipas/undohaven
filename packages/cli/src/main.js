@@ -7,8 +7,11 @@ import {
   cloudFromConfig,
   createSnapshot,
   doctor,
+  readShippedRelease,
   startupCheckup,
   repairStartup,
+  rescueScan,
+  rescueDisable,
   undoStartupRepair,
   establishKeys,
   exportArchive,
@@ -807,13 +810,16 @@ async function guardTier(ctx) {
 }
 
 async function cmdRescue(ctx, flags, positionals) {
-  const action = positionals[0] && positionals[0] !== 'restore' ? positionals[0] : (flags.to ? 'restore' : 'list')
+  const action = positionals[0] && positionals[0] !== 'restore' ? positionals[0] : (flags.to ? 'restore' : 'scan')
   if (action === 'list' || action === 'ls') {
     const rows = await listSnapshots({ dataDir: ctx.dataDir, allowCloudFailure: true })
     const lines = rows.map((row) => `${row.createdAt}  ${row.id}  ${row.kind}  ${row.files ?? '?'} files`)
     emit(ctx, { text: lines.join('\n') || bi('还没有快照。dsh 没启动也可以先拍一份。', 'No snapshots yet. You can take one even when dsh is not running.'), snapshots: rows })
     return 0
   }
+  if (action === 'scan') return cmdRescueScan(ctx, flags)
+  if (action === 'disable') return cmdRescueDisable(ctx, flags)
+  if (action === 'undo') return cmdDoctorUndo(ctx)
   const id = flags.to || positionals[1]
   if (!id) throw new HouhuiError('need_target', '用法：undohaven rescue --to <快照>', 'Usage: undohaven rescue --to <snapshot>')
   const dek = await ensureDek(ctx)
@@ -831,6 +837,53 @@ async function cmdRescue(ctx, flags, positionals) {
     ...result,
   })
   return 0
+}
+
+async function rescueOpts(ctx, flags) {
+  const shipped = await readShippedRelease(doctorOpts(ctx, flags))
+  return { ...doctorOpts(ctx, flags), shipped: shipped.version }
+}
+
+async function cmdRescueScan(ctx, flags) {
+  const report = await rescueScan(ctx.dshHome, await rescueOpts(ctx, flags))
+  if (ctx.json) {
+    console.log(JSON.stringify(report))
+  } else {
+    console.log(bi(
+      `宿主外急救 ${ctx.dshHome}（只读，不启动 dsh）`,
+      `Out-of-host rescue scan ${ctx.dshHome} (read-only, does not start dsh)`,
+    ))
+    if (report.findings.length === 0) console.log(bi('没有发现把宿主包写成依赖的插件。', 'No plugin declares a host package as its own dependency.'))
+    for (const item of report.findings) console.log(formatStartupFinding(item))
+    console.log(bi(
+      '停用嫌疑插件：undohaven rescue disable（Pro，先加密快照）。回到一份快照：undohaven rescue --to <id>。撤销刚才的停用：undohaven rescue undo。',
+      'Disable the suspect: undohaven rescue disable (Pro, snapshot first). Roll back to a snapshot: undohaven rescue --to <id>. Undo the disable: undohaven rescue undo.',
+    ))
+  }
+  return report.ok ? 0 : 1
+}
+
+async function cmdRescueDisable(ctx, flags) {
+  const { tier } = await guardTier(ctx)
+  if (tier !== 'pro') {
+    await rescueDisable({ tier, dshHome: ctx.dshHome, dataDir: ctx.dataDir, env: ctx.env })
+  }
+  const dek = await ensureDek(ctx)
+  const result = await rescueDisable({
+    ...(await rescueOpts(ctx, flags)),
+    tier,
+    dek,
+    dshHome: ctx.dshHome,
+    dataDir: ctx.dataDir,
+  })
+  const text = result.repaired
+    ? bi(
+      `已先加密留底 ${result.snapshotId}，再停用嫌疑插件行。不需要 dsh 在运行。撤销：undohaven rescue undo。`,
+      `Encrypted snapshot ${result.snapshotId} was taken before disabling the suspect plugin row. dsh does not need to be running. Undo: undohaven rescue undo.`,
+    )
+    : bi('没有可以在宿主外面停用的嫌疑插件。', 'No suspect plugin can be disabled from outside the host.')
+  emit(ctx, { text, ...result, tier })
+  return result.repaired && result.errors > 0 ? 1 : 0
 }
 
 async function cmdGuard(ctx, flags, positionals) {
@@ -996,7 +1049,7 @@ function help() {
     'undohaven storage show | reset | set dir <path> | set s3 --endpoint --bucket --access-key-id',
     'undohaven s3 keys create|list|revoke',
     'undohaven plugins snapshot|restore|diff',
-    'undohaven rescue [list] | undohaven rescue --to <id>',
+    'undohaven rescue [scan|disable|undo|list] | undohaven rescue --to <id>',
     'undohaven guard scan|diff|history <plugin>|rollback <plugin> [--to <snapshot|version>]|block [name@version]',
     'undohaven drop <file> [--hours 1|6|24|48]',
     'undohaven take <url> [--output path]',

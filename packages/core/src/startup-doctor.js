@@ -8,7 +8,7 @@ import { isAlwaysSecret } from './scan.js'
 import { atomicWrite } from './store.js'
 import { parseYaml } from './yaml.js'
 import { runProcess } from './proc.js'
-import { inspectProfileCompat, inspectStartupLogs, shadowSnapshotFiles, runOfficialRemove } from './doctor-compat.js'
+import { inspectProfileCompat, inspectStartupLogs, rescueScan, shadowSnapshotFiles, runOfficialRemove } from './doctor-compat.js'
 
 /**
  * External startup checkup. dsh often cannot start when these are wrong, so
@@ -1007,6 +1007,86 @@ function hookStatus(restoreConfig, align) {
     configRestore: typeof restoreConfig === 'function' ? 'hook' : 'builtin',
     align: typeof align === 'function' ? 'called' : 'not-called',
     preflight: 'not-in-tree',
+  }
+}
+
+/**
+ * Disable suspect plugin rows without starting dsh. Snapshots first.
+ * `undoStartupRepair` writes that snapshot back.
+ */
+export async function rescueDisable(opts) {
+  if (opts.tier !== 'pro') throw proRequired()
+  if (!opts.dek) {
+    throw new HouhuiError('no_keys', '停用前要先有本地密钥，才能加密留底。', 'Disable needs local keys so the profile snapshot can be encrypted.')
+  }
+  const env = opts.env || process.env
+  const report = await rescueScan(opts.dshHome, opts)
+  const symptom = report.findings.some((item) => item.code === 'required_plugins_inactive' || item.code === 'plugin_io_fatal')
+  const suspects = report.findings.filter((item) => {
+    if (item.code === 'plugin_io_fatal') return item.repairable !== false && item.detail?.plugin
+    if (item.code === 'host_package_dependency' && item.detail?.plugin) return item.repairable || symptom
+    return false
+  })
+  if (suspects.length === 0) {
+    return { ok: true, repaired: false, tier: 'pro', snapshotId: null, actions: [], findings: report.findings, errors: report.errors }
+  }
+  await assertDshStopped(opts.dshHome, env)
+  const profiles = [...new Set(suspects.map((item) => item.profile).filter(Boolean))]
+  if (profiles.length === 0) profiles.push(...(report.profiles || []))
+  const files = []
+  for (const profile of profiles) files.push(...await listProfileSnapshotFiles(opts.dshHome, profile))
+  const record = typeof opts.snapshot === 'function'
+    ? await opts.snapshot(files)
+    : await createFileSnapshot({
+      dataDir: opts.dataDir,
+      dek: opts.dek,
+      kind: 'pre-doctor',
+      tags: ['doctor', 'rescue', 'pre-repair'],
+      tool: 'undohaven',
+      files,
+    })
+  if (!record?.id) throw new HouhuiError('snapshot_failed', '停用前的加密快照没有写成。', 'The pre-disable encrypted snapshot was not written.')
+  const journal = await readJournal(opts.dataDir)
+  journal.repairs.push({
+    snapshotId: record.id,
+    at: new Date().toISOString(),
+    profiles,
+    actions: suspects.map((item) => item.code),
+    undone: false,
+  })
+  await writeJournal(opts.dataDir, journal)
+  const actions = []
+  for (const profile of profiles) {
+    const patchPath = join(opts.dshHome, 'profiles', profile, 'cordis.patch.yml')
+    let text
+    try {
+      text = await readFile(patchPath, 'utf8')
+    } catch {
+      actions.push({ profile, action: 'disable', reason: 'no_patch' })
+      continue
+    }
+    const rows = []
+    const seen = new Set()
+    for (const item of suspects) {
+      if (item.profile && item.profile !== profile) continue
+      const id = item.detail.rowId || item.detail.plugin
+      if (!id || seen.has(id)) continue
+      seen.add(id)
+      rows.push({ id, disabled: true })
+    }
+    const next = applyDisabledFlags(text, rows)
+    await writeFile(patchPath, next.endsWith('\n') ? next : `${next}\n`)
+    actions.push({ profile, action: 'disable', ids: rows.map((row) => row.id) })
+  }
+  const after = await rescueScan(opts.dshHome, opts)
+  return {
+    ok: true,
+    repaired: true,
+    tier: 'pro',
+    snapshotId: record.id,
+    actions,
+    findings: after.findings,
+    errors: after.errors,
   }
 }
 

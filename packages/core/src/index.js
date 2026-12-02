@@ -31,10 +31,13 @@ export {
   OFFICIAL_BUNDLES,
   DOCTOR_LINKS,
   DOCTOR_QUOTES,
+  readShippedRelease,
   startupCheckup,
   repairStartup,
+  rescueDisable,
   undoStartupRepair,
 } from './startup-doctor.js'
+export { rescueScan } from './doctor-compat.js'
 export { fileLockHeld, assertDshStopped, portOpen, windowsSessionSemaphoreName, textListsDshProcess } from './lock.js'
 export { detectDshVersions } from './versions.js'
 export { CloudClient } from './cloud.js'

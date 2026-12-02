@@ -15,7 +15,10 @@ When the desktop app cannot open, a plugin installed inside it cannot run either
 npx undohaven doctor
 undohaven doctor repair
 undohaven doctor undo
+npx undohaven rescue
 ```
+
+When the desktop will not open at all, `undohaven rescue` is the out-of-host scan. See `docs/rescue.md`. It names a third-party plugin that declared `@deepseek-ai/dsh-*` as its own dependency, and it names required plugins from the startup log when the screen only says `startup failed: 2 required plugins did not activate`.
 
 Quit the app before repair. These notes quote the reports. They are one more way to try, not a promise that the app will open.
 
