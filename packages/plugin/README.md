@@ -28,3 +28,18 @@ UndoHaven is an unofficial third party, compatible with dsh, and not affiliated 
 - **Settings injection.** It registers one settings tab through `settings.plugins.tab`. It does not inject a system prompt and it does not override a `@deepseek-ai` bundle. `cordis.patch.yml` only inserts the `undohaven` row.
 
 `engines.dsh` is `>=0.2.1-rc.5 <0.3.0`. Checked against dsh 0.2.2-rc.5 and session-workspace-root. The plugin does not call the removed `working_directory` tool. Restore from the CLI drops a leftover `tool-working-directory` patch entry and leaves session bytes, including `workspace-root/change`, unchanged. The Host moves the workspace root.
+
+## 0.2.3-alpha.3 source review
+
+Release [dsh-v0.2.3-alpha.3](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.3) says custom plugins must migrate tool executors to the Native/PTC registry, move with React 19, and update selectors that depend on the old slot DOM hierarchy. `ui-slots`, `ui-primitives`, and `ui-dockkit` are now plugin packages.
+
+This package was reviewed against that note. It was not executed on 0.2.3-alpha.3 in this environment.
+
+Unchanged, because the source does not use those old surfaces:
+
+- No tool executor (`registerToolExecutor`, `ToolExecutor`, or `toolExecutors`). The host entry uses cordis `ctx.inject(['connection'])` for loopback routes, which is not the tool registry.
+- The settings tab is `ctx.slots.inject('settings.plugins.tab')` plus `ctx.slots.register`. It does not query slot DOM (`querySelector` / `[data-slot`) and it does not import `@deepseek-ai/dsh-client-ui-settings` as a stylesheet. The client inject in `package.json` is still `@deepseek-ai/dsh-client-ui-settings`.
+- The tab is `React.createElement` with `useState` and `useEffect`, and inline `style` objects. There is no stylesheet whose selectors walk the old slot tree.
+- `engines.dsh` is `>=0.2.1-rc.5 <0.3.0`, which is not an exact `0.2.2` pre-release pin.
+
+Still needs a live 0.2.3-alpha.3 run before calling the settings tab and a snapshot proven: that `settings.plugins.tab` still mounts after ui-slots became a plugin package, that style isolation does not drop the inline-styled tab, and that `connection.fetch.register` still attaches. Doctor will not rewrite this plugin to guess at that.

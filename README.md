@@ -57,7 +57,9 @@ Quote the take URL so the shell keeps the fragment. Hours can be `1`, `6`, `24`,
 
 The Worker handler is `packages/core/src/drop-worker.js`. Mount it on the existing Worker. Do not deploy a second Worker from this repo. Apply `migrations/drops.sql` by hand. `AUTO_MIGRATE` is off. Ciphertext uses the existing R2 bucket `undohaven-chunks` under `drops/<id>`.
 
-When dsh will not start, `undohaven rescue` lists local snapshots and `undohaven rescue --to <id>` writes that profile's `package.json`, `pnpm-lock.yaml`, and `cordis.patch.yml` back. `undohaven guard history <plugin>` lists recorded points. Pro can run `undohaven guard rollback <plugin> --to <snapshot-or-version>` to put one package spec back.
+When dsh will not start, `undohaven rescue` reads the profile and the startup log without loading the host. It names a plugin that declared `@deepseek-ai/dsh-*` as its own dependency, and it names required plugins when the log has their ids. Pro can run `undohaven rescue disable` after an encrypted snapshot; `undohaven rescue undo` writes that snapshot back. `undohaven rescue list` and `undohaven rescue --to <id>` still list snapshots and write that profile's `package.json`, `pnpm-lock.yaml`, and `cordis.patch.yml` back. `undohaven guard history <plugin>` lists recorded points. Pro can run `undohaven guard rollback <plugin> --to <snapshot-or-version>` to put one package spec back.
+
+`npx undohaven doctor` (and `undohaven doctor`) is a startup checkup that does not need dsh to be running. Without Pro it only reports. Pro repair takes an encrypted snapshot of the profile first; `undohaven doctor undo` writes that snapshot back. See `docs/doctor.md`.
 
 A bring-your-own index stores only the snapshot id, time, encrypted manifest, and chunk ids. Plugin specs stay inside the encrypted manifest. The server can see the account id, optional display name, device id, device label, snapshot time, snapshot kind, dsh version, the credential flag, padded byte total, chunk count, manifest size, and HMAC chunk ids. It cannot see paths or per-file sizes (`packages/core/src/crypto.js`, `packages/core/src/byo.js`).
 
