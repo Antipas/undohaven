@@ -32,18 +32,38 @@ pi install npm:pi-undohaven
 
 Versions in this tree:
 
-- `packages/core` — `undohaven-core` 0.1.16
-- `packages/cli` — `undohaven` 0.1.15 (`npx undohaven` also works)
-- `packages/plugin` — `dsh-undohaven` 0.1.13
-- `packages/pi` — `pi-undohaven` 0.1.3
-- `packages/opencode` — `opencode-undohaven` 0.1.1
+- `packages/core` — `undohaven-core` 0.1.15
+- `packages/cli` — `undohaven` 0.1.14 (`npx undohaven` also works)
+- `packages/plugin` — `dsh-undohaven` 0.1.12
+- `packages/pi` — `pi-undohaven` 0.1.2
+- `packages/opencode` — `opencode-undohaven` 0.1.0
 - `packages/log-gate` — `dsh-log-gate` 0.1.7
 
 `npx undohaven init` creates a local key and the first encrypted snapshot. Local snapshots need no account; keys stay on the machine. Compatibility declared in the dsh plugin packages: dsh `>=0.2.1-rc.5 <0.3.0`, Node.js `>=24.9`. `undohaven-core` and `pi-undohaven` also run on Node >= 22.19.
 
-When dsh will not start, `undohaven rescue` lists local snapshots and `undohaven rescue --to <id>` writes that profile's `package.json`, `pnpm-lock.yaml`, and `cordis.patch.yml` back. `undohaven guard history <plugin>` lists recorded points. Pro can run `undohaven guard rollback <plugin> --to <snapshot-or-version>` to put one package spec back.
+## Encrypted drop
 
-Pro Guard can also try a session that keeps failing with the same 400. `undohaven guard repair --session <id>` takes an encrypted snapshot of that session first. `undohaven guard undo` puts it back in one step. If the startup recovery button leaves `cordis.patch.yml` as `[]` beside a `.bak-*` file, startup asks before restoring: host settings come back, and third-party plugin rows stay disabled until you turn each one on. Copy for a later site page is in `docs/session-repair.md`. This is not a separate product.
+`undohaven drop <file>` is the one-command stand-in for a public temp host. It seals the file on this machine with the same AES-256-GCM as `packages/core/src/crypto.js`, uploads ciphertext only, and prints a link whose key is in the fragment (`#k=`). No account. Default life is 1 hour. `undohaven take <url>` writes the file back. The download request does not include the key.
+
+```bash
+node scripts/drop-dev.mjs
+node packages/cli/bin/undohaven.js drop ./notes.txt --api http://127.0.0.1:8787
+node packages/cli/bin/undohaven.js take 'http://127.0.0.1:8787/d/drop_…#k=…'
+```
+
+Quote the take URL so the shell keeps the fragment. Hours can be `1`, `6`, `24`, or `48`. Those windows are free. They are not a new plan. Stored ciphertext is at most 100 MB, padded to 64 KiB. One network can upload 8 drops and 100 MB per hour, and keep 200 MB live.
+
+`dsh-undohaven`, `pi-undohaven`, and `opencode-undohaven` call the same `dropFile` / `takeDrop`. OpenCode refuses a tool call that would send `~/.dsh`, `.env`, keys, or session logs to a public temp host and points at `undohaven drop`. `dsh-log-gate` does not see shell HTTP, and `undohaven doctor` does not either. The check is `inspectPublicUpload` in `undohaven-core`.
+
+The Worker handler is `packages/core/src/drop-worker.js`. Mount it on the existing Worker. Do not deploy a second Worker from this repo. Apply `migrations/drops.sql` by hand. `AUTO_MIGRATE` is off. Ciphertext uses the existing R2 bucket `undohaven-chunks` under `drops/<id>`.
+
+When dsh will not start, `undohaven rescue` reads the profile and the startup log without loading the host. It names a plugin that declared `@deepseek-ai/dsh-*` as its own dependency, and it names required plugins when the log has their ids. Pro can run `undohaven rescue disable` after an encrypted snapshot; `undohaven rescue undo` writes that snapshot back. `undohaven rescue list` and `undohaven rescue --to <id>` still list snapshots and write that profile's `package.json`, `pnpm-lock.yaml`, and `cordis.patch.yml` back. `undohaven guard history <plugin>` lists recorded points. Pro can run `undohaven guard rollback <plugin> --to <snapshot-or-version>` to put one package spec back.
+
+`undohaven rescue sessions` and `undohaven guard sessions` read v4 session logs without changing them. When a broken record's `source.kind` is `plugin:<id>`, the exam names that plugin. `undohaven guard preflight <plugin-dir>` is the before-install check: it blocks a package that appends a `user/message`, `assistant/message`, `developer/message`, or `tool/result` from `agent/pre-step`. Pro `undohaven guard repair` is the same product, not a separate price. It encrypts a snapshot, renames the original log to `.corrupt-<time>`, then applies two repairs: a surface event that landed before the protected system head is moved after that head and sequence numbers are packed, and a `turn/end` with `reason: null` becomes `{kind:"interrupted"}` in that frame only. The host's `restoreReleasedV4Artifact` has to accept the file. If it does not, or it cannot be loaded, the snapshot is written back. `undohaven guard undo` writes that snapshot back later. Empty tool-call ids and string `agent/inbox/spliced` inserts are reported and left unchanged.
+
+`npx undohaven doctor` (and `undohaven doctor`) is a startup checkup that does not need dsh to be running. Without Pro it only reports. Pro repair takes an encrypted snapshot of the profile first; `undohaven doctor undo` writes that snapshot back. See `docs/doctor.md`.
+
+Pro Guard can also try a session that keeps failing with the same 400. `undohaven guard repair 400 --session <id>` takes an encrypted snapshot of that session first. `undohaven guard undo 400` puts it back from `repair-undo.json`. With no subcommand, `undohaven guard undo` uses whichever repair journal is newer, so the v4 first-aid journal `session-repair-undo.json` still works. If the startup recovery button leaves `cordis.patch.yml` as `[]` beside a `.bak-*` file, startup asks before restoring: host settings come back, and third-party plugin rows stay disabled until you turn each one on. Copy for a later site page is in `docs/session-repair.md`. This is not a separate product.
 
 A bring-your-own index stores only the snapshot id, time, encrypted manifest, and chunk ids. Plugin specs stay inside the encrypted manifest. The server can see the account id, optional display name, device id, device label, snapshot time, snapshot kind, dsh version, the credential flag, padded byte total, chunk count, manifest size, and HMAC chunk ids. It cannot see paths or per-file sizes (`packages/core/src/crypto.js`, `packages/core/src/byo.js`).
 

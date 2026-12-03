@@ -27,6 +27,17 @@ export { classifyDsh, classifyAgents, scanRoot, isSessionFile, isStraySessionsDi
 export { inspectZstd, repairZstd, repairJsonl, readSessionHeader, decompressZstdFrames } from './session.js'
 export { snapshotSqlite } from './sqlite.js'
 export { doctor } from './doctor.js'
+export {
+  OFFICIAL_BUNDLES,
+  DOCTOR_LINKS,
+  DOCTOR_QUOTES,
+  readShippedRelease,
+  startupCheckup,
+  repairStartup,
+  rescueDisable,
+  undoStartupRepair,
+} from './startup-doctor.js'
+export { rescueScan } from './doctor-compat.js'
 export { fileLockHeld, assertDshStopped, portOpen, windowsSessionSemaphoreName, textListsDshProcess } from './lock.js'
 export { detectDshVersions } from './versions.js'
 export { CloudClient } from './cloud.js'
@@ -67,6 +78,28 @@ export { PLANS, PRICES, PRICE_ENV, effectivePlan, versionLine, isCrossMajorDowng
 export { padBlob, unpadBlob, loadStorageConfig, saveStorageConfig, redactStorage, s3Call, newDeviceLabel } from './byo.js'
 export { UPGRADE, readPrompts, writePrompts } from './prompts.js'
 export { ANONYMOUS_FUNNEL, anonymousMeta, funnelOptedIn, limitNudgeLine, reportAnonymousEvent, showLimitNudge, TRIAL_URL } from './funnel.js'
+export {
+  DROP_HINT,
+  DROP_ID,
+  DROP_LIMITS,
+  assertDropCiphertext,
+  b64url,
+  dropApiBase,
+  dropFile,
+  dropObjectKey,
+  fromB64url,
+  maxPlaintextBytes,
+  normalizeExpiryHours,
+  openDrop,
+  packDropPlaintext,
+  parseDropLink,
+  sanitizeDropName,
+  sealDrop,
+  takeDrop,
+} from './drop.js'
+export { BROWSER_RUNTIME, dropPageHtml } from './drop-browser.js'
+export { DROP_MIGRATION_SQL, DROP_SQL, createD1DropStore, createMemoryDropStore, handleDropRequest, listenDropServer, sweepExpired } from './drop-worker.js'
+export { PUBLIC_TEMP_HOSTS, inspectPublicUpload, publicHostsIn, refusePublicUpload } from './public-upload.js'
 export { readPaddedChunk, readSnapshotRecord } from './store.js'
 export { createFileSnapshot, listFileSnapshots, readFileManifest, restoreFileSnapshot } from './filesnap.js'
 export {
@@ -82,19 +115,19 @@ export {
   declaredFromManifest,
   listPluginHistory,
   notePluginPoints,
+  preflightPlugin,
   rollbackGuard,
   scanGuard,
+  sessionBreakHits,
 } from './guard.js'
 export {
-  applyDisabledFlags,
-  collectPluginState,
-  diffPluginState,
-  installProfile,
-  loadPluginState,
-  restoreOnePlugin,
-  restorePluginState,
-  savePluginState,
-} from './plugins.js'
+  examEvents,
+  inspectSessionHome,
+  locateOfficialSessionRestore,
+  pluginCause,
+  repairBrokenSessions,
+  undoBrokenSessionRepair,
+} from './session-repair.js'
 export {
   SESSION_FAULTS,
   decodeSession,
@@ -108,7 +141,21 @@ export {
   repairSession,
   repeatedFault,
   undoSessionRepair,
-} from './session-repair.js'
+} from './poison-repair.js'
+export {
+  routeGuardRepair,
+  routeGuardUndo,
+} from './guard-route.js'
+export {
+  applyDisabledFlags,
+  collectPluginState,
+  diffPluginState,
+  installProfile,
+  loadPluginState,
+  restoreOnePlugin,
+  restorePluginState,
+  savePluginState,
+} from './plugins.js'
 export {
   applyConfigRestore,
   captureProfileChanges,

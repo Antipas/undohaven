@@ -86,7 +86,7 @@ test('the extension registers session hooks and /undohaven', async () => {
   }
   const mod = await import('../extensions/index.js')
   mod.default(pi)
-  assert.deepEqual(events, ['session_before_compact', 'session_before_tree', 'session_before_switch', 'session_before_fork'])
+  assert.deepEqual(events, ['tool_call', 'session_before_compact', 'session_before_tree', 'session_before_switch', 'session_before_fork'])
   assert.deepEqual(commands, ['undohaven'])
 })
 

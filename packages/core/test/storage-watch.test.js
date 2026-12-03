@@ -111,7 +111,7 @@ test('the watcher notices a rewrite without a session-stop event', async () => {
     const rows = await listSnapshots({ dataDir: data, dek })
     found = rows.find((row) => (row.tags || []).includes('pre-change'))
   }
-  handle.stop()
+  await handle.stop()
   assert.ok(found)
   assert.equal(found.kind, 'safety')
   await rm(root, { recursive: true, force: true })

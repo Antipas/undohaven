@@ -6,7 +6,7 @@ Unofficial third-party dsh plugin. Compatible with dsh. It is not an official ds
 
 It takes encrypted snapshots on start, on a timer, and when the plugin is disposed. While dsh is running it also watches `storages/*.json` and keeps the previous copy locally before the file is overwritten or deleted, so an archive that removes scheduled tasks still has a copy. It does not wait for a session-stop event. When the installed dsh version changes, startup also stores a snapshot of those storage files. The settings tab can show status, take a snapshot, and print a restore command for everything, for scheduled tasks only (`undohaven restore --to <id> --scope tasks`), or for one session (`undohaven restore --to <id> --scope session --session <id>`). Restore itself runs from the `undohaven` CLI after dsh has quit.
 
-On startup the tab also reports a profile whose `cordis.patch.yml` is the empty template `[]` next to a `cordis.patch.yml.bak-*` file, which is what the harness startup recovery button leaves behind. Each real change to that file is stored as an encrypted version. Repairing a session that will not open is `undohaven guard repair`, and `undohaven guard undo` puts that session back. Both run from the CLI after you quit dsh.
+On startup the tab also reports a profile whose `cordis.patch.yml` is the empty template `[]` next to a `cordis.patch.yml.bak-*` file, which is what the harness startup recovery button leaves behind. Each real change to that file is stored as an encrypted version. A session that keeps returning the same 400 is `undohaven guard repair 400`, and `undohaven guard undo 400` puts that session back. v4 first aid stays `undohaven guard repair` and `undohaven guard undo sessions`. Both run from the CLI after you quit dsh.
 
 Free keeps those copies on this machine. Pro, on the same account and the same prices, uploads them with the existing snapshot timer. `.env` and `.credentials.yaml` stay out unless you turn credential backup on. `auth.json`, `*.key`, `*.pem`, and private keys named `id_rsa` or `id_ed25519` are never included. `includesCredentials` defaults to false.
 
@@ -15,6 +15,8 @@ dsh plugin --profile web add dsh-undohaven
 ```
 
 `cordis.patch.yml` inserts the `undohaven` row. A bare `- id:` looks for an entry that is not in the base profile, and dsh prints `entry "undohaven" not found`.
+
+An agent that would have curled a public temp host can run `undohaven drop <file>` with no login. This package re-exports `dropFile` and `takeDrop` from `undohaven-core`. It does not upload on its own, and it does not add a host literal.
 
 The launcher forwards `add` to pnpm in that profile. Homepage: https://undohaven.com/
 
@@ -28,3 +30,18 @@ UndoHaven is an unofficial third party, compatible with dsh, and not affiliated 
 - **Settings injection.** It registers one settings tab through `settings.plugins.tab`. It does not inject a system prompt and it does not override a `@deepseek-ai` bundle. `cordis.patch.yml` only inserts the `undohaven` row.
 
 `engines.dsh` is `>=0.2.1-rc.5 <0.3.0`. Checked against dsh 0.2.2-rc.5 and session-workspace-root. The plugin does not call the removed `working_directory` tool. Restore from the CLI drops a leftover `tool-working-directory` patch entry and leaves session bytes, including `workspace-root/change`, unchanged. The Host moves the workspace root.
+
+## 0.2.3-alpha.3 source review
+
+Release [dsh-v0.2.3-alpha.3](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.3) says custom plugins must migrate tool executors to the Native/PTC registry, move with React 19, and update selectors that depend on the old slot DOM hierarchy. `ui-slots`, `ui-primitives`, and `ui-dockkit` are now plugin packages.
+
+This package was reviewed against that note. It was not executed on 0.2.3-alpha.3 in this environment.
+
+Unchanged, because the source does not use those old surfaces:
+
+- No tool executor (`registerToolExecutor`, `ToolExecutor`, or `toolExecutors`). The host entry uses cordis `ctx.inject(['connection'])` for loopback routes, which is not the tool registry.
+- The settings tab is `ctx.slots.inject('settings.plugins.tab')` plus `ctx.slots.register`. It does not query slot DOM (`querySelector` / `[data-slot`) and it does not import `@deepseek-ai/dsh-client-ui-settings` as a stylesheet. The client inject in `package.json` is still `@deepseek-ai/dsh-client-ui-settings`.
+- The tab is `React.createElement` with `useState` and `useEffect`, and inline `style` objects. There is no stylesheet whose selectors walk the old slot tree.
+- `engines.dsh` is `>=0.2.1-rc.5 <0.3.0`, which is not an exact `0.2.2` pre-release pin.
+
+Still needs a live 0.2.3-alpha.3 run before calling the settings tab and a snapshot proven: that `settings.plugins.tab` still mounts after ui-slots became a plugin package, that style isolation does not drop the inline-styled tab, and that `connection.fetch.register` still attaches. Doctor will not rewrite this plugin to guess at that.

@@ -68,8 +68,9 @@ function maybeCompress(plaintext) {
  * Sealed blob: version (1) | flags | 12-byte nonce | ciphertext | 16-byte tag.
  * Flag bit 0 means the plaintext was zstd-compressed before encryption.
  */
-export function seal(key, plaintext) {
-  const packed = maybeCompress(Buffer.isBuffer(plaintext) ? plaintext : Buffer.from(plaintext))
+export function seal(key, plaintext, opts = {}) {
+  const source = Buffer.isBuffer(plaintext) ? plaintext : Buffer.from(plaintext)
+  const packed = opts.compress === false ? { body: source, compressed: false } : maybeCompress(source)
   const nonce = randomBytes(12)
   const cipher = createCipheriv('aes-256-gcm', key, nonce)
   const body = Buffer.concat([cipher.update(packed.body), cipher.final(), cipher.getAuthTag()])

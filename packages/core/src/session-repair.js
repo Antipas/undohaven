@@ -1,294 +1,191 @@
-import { constants, zstdCompressSync } from 'node:zlib'
-import { mkdir, readdir, readFile, stat } from 'node:fs/promises'
+import { zstdCompressSync, zstdDecompressSync } from 'node:zlib'
+import { copyFile, mkdir, readdir, readFile, rename, stat } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { HouhuiError } from './errors.js'
 import { createSnapshot, restoreSnapshot } from './engine.js'
+import { assertDshStopped } from './lock.js'
 import { isSessionFile } from './scan.js'
-import { decompressZstdFrames, isZstd } from './session.js'
+import { inspectZstd, isZstd } from './session.js'
 import { atomicWrite } from './store.js'
 
 /**
- * Session poison repair for Guard.
+ * Bad-session first aid inside UndoHaven Pro / Guard.
  *
- * A repeated 400 at the same messages[N] or column is a bad message. Known
- * shapes are cleaned in place. Anything else is rolled back to the event
- * before that message. The session file is snapshotted, encrypted, first.
- *
- * Reasoning-only interrupted messages are removed, not padded with an empty
- * text block. The harness skips empty text, so the provider would still see
- * a thinking-only message and return 400. The snapshot keeps the event.
+ * Read-only exam attributes a broken record to the plugin named on it.
+ * Repair is two deterministic rules: a surface event that ran ahead of the
+ * protected system head, and a turn/end whose reason is null. The original
+ * bytes are encrypted into a snapshot and renamed beside the log before any
+ * write. The host's restoreReleasedV4Artifact then accepts the file, or the
+ * snapshot is written back.
  */
 
-const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g
-const SPECIAL_TOKEN = /<\|(image_pad|video_pad|vision_pad|vision_start|vision_end)\|>/g
-const SOFT_BLOCK = new Set(['reasoning', 'thinking'])
-const FAULT_FILE = 'session-faults.json'
-const UNDO_FILE = 'repair-undo.json'
+const UNDO_FILE = 'session-repair-undo.json'
+const OFFICIAL_NAME = '@deepseek-ai/dsh-session-format-v3-to-v4'
+const SURFACE = new Set(['system/message', 'user/message', 'developer/message', 'assistant/message', 'tool/result'])
+const SEQ_KEYS = new Set(['startSeq', 'endSeq', 'throughSeq', 'messageSeq', 'sourceEventSeq', 'headerSeq'])
+const SEQ_ARRAYS = new Set(['messageSeqs', 'sourceEventSeqs', 'shadowedSeqs'])
 
-export const SESSION_FAULTS = [
-  {
-    id: 'lone-surrogate',
-    discussion: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14391',
-  },
-  {
-    id: 'reasoning-only',
-    discussion: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14340',
-  },
-  {
-    id: 'image-pad',
-    discussion: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14369',
-  },
-]
+export const SESSION_REPAIR_LINKS = Object.freeze({
+  unprotected_head: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14760',
+  empty_turn_end: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14770',
+  empty_tool_call: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14728',
+  string_splice: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14770',
+})
 
 function proRequired() {
   return new HouhuiError(
     'pro_required',
-    '坏会话急救是专业版里的 Guard 功能。https://undohaven.com/zh/pricing?utm_source=cli',
-    'Session repair is a Guard feature in Pro. https://undohaven.com/pricing?utm_source=cli',
+    '坏会话急救是 UndoHaven Pro / Guard 里的功能，不是单独的产品。免费版只做只读体检。https://undohaven.com/zh/pricing?utm_source=cli',
+    'Session repair is part of UndoHaven Pro / Guard, not a separate product. The free checkup is read-only. https://undohaven.com/pricing?utm_source=cli',
     { exitCode: 4 },
   )
 }
 
-export function parseProviderError(text) {
-  const raw = String(text || '')
-  const indexMatch = /messages\[(\d+)\]/.exec(raw)
-  const columnMatch = /column\s+(\d+)/i.exec(raw)
-  let kind = 'unknown'
-  if (/unexpected end of hex escape/i.test(raw)) kind = 'lone-surrogate'
-  else if (/content field is a required field/i.test(raw)) kind = 'reasoning-only'
-  else if (/image features and image tokens do not match/i.test(raw)) kind = 'image-pad'
-  const status = kind !== 'unknown' || /\b400\b/.test(raw) ? 400 : null
-  const signature = raw
-    .replace(/request_id:\s*\S+/gi, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 500)
-  return {
-    status,
-    kind,
-    messageIndex: indexMatch ? Number(indexMatch[1]) : null,
-    column: columnMatch ? Number(columnMatch[1]) : null,
-    signature,
-  }
+export function isV4SessionName(name) {
+  return name === 'session.v4.jsonl' || name === 'session.v4.jsonl.zstd'
 }
 
-export function faultPlace(parsed) {
-  if (parsed.messageIndex != null) return `m:${parsed.messageIndex}`
-  if (parsed.column != null) return `c:${parsed.column}`
-  return `s:${parsed.signature}`
+export function eventSourceKind(event) {
+  const candidates = [event?.source, event?.data?.source, event?.data?.message?.source]
+  for (const source of candidates) {
+    if (typeof source === 'string' && source) return source
+    if (source && typeof source === 'object' && typeof source.kind === 'string' && source.kind) return source.kind
+  }
+  return null
 }
 
-/** Consecutive 400s at the same messages[N], column, or error text. */
-export function repeatedFault(samples) {
-  const parsed = (samples || []).map((sample) => (typeof sample === 'string' ? parseProviderError(sample) : sample)).filter(Boolean)
-  if (!parsed.length) return { poisoned: false, count: 0, place: null, sample: null }
-  const place = faultPlace(parsed.at(-1))
-  let count = 0
-  for (let i = parsed.length - 1; i >= 0; i -= 1) {
-    if (parsed[i].status !== 400 || faultPlace(parsed[i]) !== place) break
-    count += 1
-  }
-  return { poisoned: count >= 2, count, place, sample: parsed.at(-1) }
-}
-
-/**
- * Replay index. System rows stay out of `messages`. Tool results fold into
- * the following user message, matching serialize(). A trailing tool result
- * with no later user message is its own message.
- */
-export function indexReplay(events) {
-  const messages = []
-  let pending = []
-  const push = (group) => {
-    messages.push({ index: messages.length, events: group })
-  }
-  for (const event of events) {
-    if (event?.type === 'tool/result') {
-      pending.push(event)
-      continue
-    }
-    if (event?.type === 'user/message') {
-      push([...pending, event])
-      pending = []
-      continue
-    }
-    if (event?.type === 'assistant/message') {
-      if (pending.length) {
-        push(pending)
-        pending = []
-      }
-      push([event])
-    }
-  }
-  if (pending.length) push(pending)
-  return messages
-}
-
-function mapStrings(value, fn) {
-  if (typeof value === 'string') return fn(value)
-  if (Array.isArray(value)) return value.map((item) => mapStrings(item, fn))
-  if (value && typeof value === 'object') {
-    const out = {}
-    for (const [key, item] of Object.entries(value)) out[key] = mapStrings(item, fn)
-    return out
-  }
-  return value
-}
-
-function stringHas(value, pred) {
-  let found = false
-  mapStrings(value, (text) => {
-    if (pred(text)) found = true
-    return text
+/** The record names a plugin when source.kind is `plugin:<id>`, not the retired bare `plugin`. */
+export function pluginCause(sourceKind, installed = []) {
+  if (typeof sourceKind !== 'string' || !sourceKind.startsWith('plugin:')) return null
+  const id = sourceKind.slice('plugin:'.length)
+  if (!id || id === 'plugin') return null
+  const names = (installed || []).filter((name) => typeof name === 'string' && name)
+  const hit = names.find((name) => {
+    const bare = name.split('/').pop().replace(/^dsh-/, '')
+    return id === name || id === bare || id.startsWith(`${bare}-`) || id.startsWith(`${bare}/`) || id.startsWith(`${name}-`)
   })
-  return found
+  return { sourceKind, plugin: hit || id }
 }
 
-function scrubString(text) {
-  if (typeof text !== 'string' || text.isWellFormed()) return text
-  return text.replace(LONE_SURROGATE, '\uFFFD')
+function surfaceAppend(event) {
+  return !!event && SURFACE.has(event.type) && event.surfaceOp === 'append'
 }
 
-function hasLoneSurrogate(value) {
-  return stringHas(value, (text) => typeof text === 'string' && !text.isWellFormed())
+function emptyTool(event) {
+  if (!event || typeof event !== 'object') return false
+  const blocks = []
+  const content = event.data?.message?.content
+  if (Array.isArray(content)) blocks.push(...content)
+  if (event.type === 'tool/call' && event.data && typeof event.data === 'object') blocks.push(event.data)
+  return blocks.some((block) => {
+    if (!block || typeof block !== 'object') return false
+    if (block.type !== 'tool-call' && event.type !== 'tool/call') return false
+    if (block.type && block.type !== 'tool-call' && event.type !== 'tool/call') return false
+    const id = block.id ?? block.toolCallId ?? block.callId
+    const name = block.name
+    return id == null || id === '' || name == null || name === ''
+  })
 }
 
-function escapeTokens(text) {
-  if (typeof text !== 'string' || !text.includes('<|')) return text
-  return text.replace(SPECIAL_TOKEN, (_, name) => `<\uFF5C${name}\uFF5C>`)
+function stringSplice(event) {
+  if (event?.type !== 'agent/inbox/spliced') return false
+  const inserted = event.data?.inserted
+  if (typeof inserted === 'string') return true
+  return Array.isArray(inserted) && inserted.some((item) => typeof item === 'string')
 }
 
-const TOKEN_NAMES = ['image_pad', 'video_pad', 'vision_pad', 'vision_start', 'vision_end']
-
-function hasSpecialToken(value) {
-  return stringHas(value, (text) => (
-    typeof text === 'string' && TOKEN_NAMES.some((name) => text.includes(`<|${name}|>`))
-  ))
-}
-
-function isReasoningOnlyInterrupted(event) {
-  if (event?.type !== 'assistant/message') return false
-  const data = event.data || {}
-  const message = data.message || {}
-  if (data.interrupted !== true && message.interrupted !== true) return false
-  const content = Array.isArray(message.content) ? message.content : []
-  if (!content.length) return false
-  return content.every((block) => block && SOFT_BLOCK.has(block.type))
-}
-
-function seqsOf(events) {
-  return events.map((event) => event?.seq).filter((seq) => seq != null)
-}
-
-function cannotLocate(parsed) {
-  const where = parsed.messageIndex == null ? 'no messages[N]' : `messages[${parsed.messageIndex}]`
-  return new HouhuiError(
-    'cannot_locate',
-    `没法把这次 400 对上日志里的事件（${where}）。没有改会话。`,
-    `Could not map this 400 onto a session event (${where}). The session was not changed.`,
-  )
-}
-
-function rollback(events, group) {
-  const start = events.indexOf(group.events[0])
-  if (start < 0) {
-    return { action: 'rollback', events, seqs: [], changed: false }
-  }
+function finding(fields) {
+  const cause = pluginCause(fields.sourceKind, fields.installed)
   return {
-    action: 'rollback',
-    events: events.slice(0, start),
-    seqs: seqsOf(group.events),
-    changed: true,
+    sessionId: fields.sessionId,
+    rel: fields.rel,
+    code: fields.code,
+    seq: typeof fields.event?.seq === 'number' ? fields.event.seq : null,
+    type: fields.event?.type || null,
+    sourceKind: fields.sourceKind || null,
+    plugin: cause?.plugin || null,
+    repairable: !!fields.repairable,
+    url: SESSION_REPAIR_LINKS[fields.code] || null,
   }
 }
 
-export function repairEvents(events, errorText) {
-  const parsed = typeof errorText === 'string' ? parseProviderError(errorText) : errorText
-  const replay = indexReplay(events)
-  const group = parsed.messageIndex == null ? null : replay[parsed.messageIndex] || null
-  if (parsed.messageIndex != null && !group) throw cannotLocate(parsed)
-
-  if (parsed.kind === 'lone-surrogate') {
-    const pool = group ? group.events : events
-    const targets = pool.filter((event) => hasLoneSurrogate(event))
-    if (!targets.length) {
-      if (group) return { ...rollback(events, group), kind: parsed.kind }
-      throw cannotLocate(parsed)
+export function examEvents(events, meta) {
+  const installed = meta.installed || []
+  const out = []
+  const surface = []
+  let protectedHead = false
+  let anchor = null
+  const racing = []
+  for (const event of events) {
+    if (!event || typeof event !== 'object') continue
+    const sourceKind = eventSourceKind(event)
+    if (event.type === 'turn/end' && event.data && event.data.reason === null) {
+      out.push(finding({ ...meta, event, sourceKind, installed, code: 'empty_turn_end', repairable: true }))
     }
-    const drop = new Set(targets)
-    return {
-      action: 'lone-surrogate',
-      kind: parsed.kind,
-      events: events.map((event) => (drop.has(event) ? mapStrings(event, scrubString) : event)),
-      seqs: seqsOf(targets),
-      changed: true,
+    if (emptyTool(event)) {
+      out.push(finding({ ...meta, event, sourceKind, installed, code: 'empty_tool_call', repairable: false }))
     }
+    if (stringSplice(event)) {
+      out.push(finding({ ...meta, event, sourceKind, installed, code: 'string_splice', repairable: false }))
+    }
+    if (!surfaceAppend(event)) continue
+    if (event.type === 'system/message' && anchor == null) anchor = event
+    if (!protectedHead && event.type !== 'system/message') racing.push(event)
+    if (event.type === 'system/message' && surface.length > 0 && !protectedHead) {
+      const blamed = racing.find((item) => eventSourceKind(item)?.startsWith('plugin:')) || racing[0] || event
+      out.push(finding({
+        ...meta,
+        event: blamed,
+        sourceKind: eventSourceKind(blamed),
+        installed,
+        code: 'unprotected_head',
+        repairable: racing.length > 0 && anchor != null,
+      }))
+    }
+    if (event.type === 'system/message' && surface.length === 0) protectedHead = true
+    surface.push(event)
   }
-
-  if (parsed.kind === 'reasoning-only') {
-    const pool = group ? group.events : events
-    const targets = pool.filter((event) => isReasoningOnlyInterrupted(event))
-    if (!targets.length) {
-      if (group) return { ...rollback(events, group), kind: parsed.kind }
-      throw cannotLocate(parsed)
-    }
-    const drop = new Set(targets)
-    return {
-      action: 'reasoning-only',
-      kind: parsed.kind,
-      events: events.filter((event) => !drop.has(event)),
-      seqs: seqsOf(targets),
-      changed: true,
-    }
+  if (surface.length > 0 && !protectedHead && !out.some((item) => item.code === 'unprotected_head')) {
+    const blamed = racing.find((item) => eventSourceKind(item)?.startsWith('plugin:')) || racing[0] || surface[0]
+    out.push(finding({
+      ...meta,
+      event: blamed,
+      sourceKind: eventSourceKind(blamed),
+      installed,
+      code: 'unprotected_head',
+      repairable: racing.length > 0 && anchor != null,
+    }))
   }
-
-  if (parsed.kind === 'image-pad') {
-    const targets = events.filter((event) => hasSpecialToken(event))
-    if (!targets.length) {
-      if (group) return { ...rollback(events, group), kind: parsed.kind }
-      throw cannotLocate(parsed)
-    }
-    const drop = new Set(targets)
-    return {
-      action: 'image-pad',
-      kind: parsed.kind,
-      events: events.map((event) => (drop.has(event) ? mapStrings(event, escapeTokens) : event)),
-      seqs: seqsOf(targets),
-      changed: true,
-    }
-  }
-
-  if (!group) throw cannotLocate(parsed)
-  return { ...rollback(events, group), kind: 'unknown' }
+  return out
 }
 
-export function decodeSession(buf) {
-  const zstd = isZstd(buf)
-  const raw = zstd ? decompressZstdFrames(buf) : buf
-  const text = raw.toString('utf8')
-  const events = []
-  for (const line of text.split('\n')) {
-    if (!line.trim()) continue
-    events.push(JSON.parse(line))
+function groupCauses(findings) {
+  const groups = new Map()
+  for (const item of findings) {
+    if (!item.sourceKind || !item.sourceKind.startsWith('plugin:')) continue
+    const key = `${item.sourceKind}\0${item.plugin || ''}`
+    const row = groups.get(key) || {
+      sourceKind: item.sourceKind,
+      plugin: item.plugin,
+      sessions: [],
+      codes: [],
+    }
+    if (!row.sessions.includes(item.sessionId)) row.sessions.push(item.sessionId)
+    if (!row.codes.includes(item.code)) row.codes.push(item.code)
+    groups.set(key, row)
   }
-  return { events, zstd }
+  return [...groups.values()]
 }
 
-export function encodeSession(events, { zstd }) {
-  const text = `${events.map((event) => JSON.stringify(event)).join('\n')}\n`
-  const bytes = Buffer.from(text)
-  if (!zstd) return bytes
-  const params = { [constants.ZSTD_c_checksumFlag]: 1 }
-  return zstdCompressSync(bytes, { params })
+async function installedNames(opts) {
+  if (Array.isArray(opts.plugins)) return opts.plugins
+  const { listInstalledPlugins } = await import('./guard.js')
+  const rows = await listInstalledPlugins(opts.dshHome)
+  return rows.map((row) => row.name)
 }
 
-function assertSessionId(sessionId) {
-  if (!/^[\w.-]{1,128}$/.test(sessionId || '')) {
-    throw new HouhuiError('need_session', '请提供会话编号', 'Pass a session id')
-  }
-}
-
-async function walkSessions(dir, dshHome, sessionId, found) {
+async function walkV4(dir, dshHome, found) {
   let entries = []
   try {
     entries = await readdir(dir, { withFileTypes: true })
@@ -299,95 +196,400 @@ async function walkSessions(dir, dshHome, sessionId, found) {
     if (entry.isSymbolicLink()) continue
     const abs = join(dir, entry.name)
     if (entry.isDirectory()) {
-      await walkSessions(abs, dshHome, sessionId, found)
+      await walkV4(abs, dshHome, found)
       continue
     }
-    if (!entry.isFile() || !isSessionFile(entry.name)) continue
+    if (!entry.isFile() || !isSessionFile(entry.name) || !isV4SessionName(entry.name)) continue
     const rel = relative(dshHome, abs).split(sep).join('/')
-    if (!rel.split('/').includes(sessionId)) continue
-    found.push({ abs, rel })
+    const parts = rel.split('/')
+    const sessionId = parts.length >= 2 ? parts[parts.length - 2] : null
+    if (!sessionId || !/^[\w.-]{1,128}$/.test(sessionId)) continue
+    found.push({ abs, rel, sessionId })
   }
 }
 
-export async function findSessionLogs(dshHome, sessionId) {
-  assertSessionId(sessionId)
+export async function listV4Sessions(dshHome) {
   const found = []
-  await walkSessions(join(dshHome, 'sessions'), dshHome, sessionId, found)
+  await walkV4(join(dshHome, 'sessions'), dshHome, found)
   found.sort((a, b) => a.rel.localeCompare(b.rel))
   return found
 }
 
-async function readFaultStore(dataDir) {
+function linesOf(text) {
+  const ended = text.endsWith('\n')
+  const parts = text.split('\n')
+  if (ended) parts.pop()
+  return { lines: parts, ended }
+}
+
+function loadLog(buf) {
+  if (!buf.length) return { error: 'empty' }
+  if (!isZstd(buf)) {
+    const text = buf.toString('utf8')
+    return { zstd: false, frames: [{ raw: null, text, ...linesOf(text) }] }
+  }
+  const info = inspectZstd(buf)
+  if (!info.frames.length || info.truncated || info.error) return { error: info.error || 'truncated' }
+  const frames = info.frames.map((frame) => {
+    const raw = Buffer.from(buf.subarray(frame.start, frame.end))
+    let text
+    try {
+      text = zstdDecompressSync(raw).toString('utf8')
+    } catch (error) {
+      return { error: error.message }
+    }
+    return { raw, text, ...linesOf(text) }
+  })
+  if (frames.some((frame) => frame.error)) return { error: 'frame' }
+  return { zstd: true, frames }
+}
+
+function parseLine(line) {
+  let value
   try {
-    const parsed = JSON.parse(await readFile(join(dataDir, FAULT_FILE), 'utf8'))
-    if (!parsed || typeof parsed !== 'object' || !parsed.sessions) return { sessions: {} }
-    return parsed
+    value = JSON.parse(line)
   } catch {
-    return { sessions: {} }
+    return { role: 'bad', event: null }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { role: 'other', event: null }
+  if (value.version === 4 && typeof value.seq !== 'number' && (value.type == null || value.type === 'session')) {
+    return { role: 'header', event: value }
+  }
+  if (typeof value.type === 'string') return { role: 'event', event: value }
+  return { role: 'other', event: value }
+}
+
+function recordsFrom(loaded) {
+  const records = []
+  for (let frame = 0; frame < loaded.frames.length; frame += 1) {
+    const body = loaded.frames[frame]
+    body.lines.forEach((line, index) => {
+      const parsed = parseLine(line)
+      records.push({
+        frame,
+        index,
+        rawLine: line,
+        role: parsed.role,
+        event: parsed.event,
+        changed: false,
+      })
+    })
+  }
+  return records
+}
+
+function headerOf(records) {
+  return records.find((record) => record.role === 'header')?.event || null
+}
+
+function eventsOf(records) {
+  return records.filter((record) => record.role === 'event').map((record) => record.event)
+}
+
+export async function inspectSessionHome(dshHome, opts = {}) {
+  const installed = await installedNames({ ...opts, dshHome })
+  const files = await listV4Sessions(dshHome)
+  const wanted = opts.sessionId ? files.filter((file) => file.sessionId === opts.sessionId) : files
+  const findings = []
+  const sessions = []
+  for (const file of wanted) {
+    let buf
+    try {
+      buf = await readFile(file.abs)
+    } catch {
+      continue
+    }
+    const loaded = loadLog(buf)
+    if (loaded.error) {
+      findings.push({
+        sessionId: file.sessionId,
+        rel: file.rel,
+        code: 'unreadable',
+        seq: null,
+        type: null,
+        sourceKind: null,
+        plugin: null,
+        repairable: false,
+        url: null,
+      })
+      sessions.push({ sessionId: file.sessionId, rel: file.rel, findings: 1 })
+      continue
+    }
+    const mine = examEvents(eventsOf(recordsFrom(loaded)), { sessionId: file.sessionId, rel: file.rel, installed })
+    findings.push(...mine)
+    sessions.push({ sessionId: file.sessionId, rel: file.rel, findings: mine.length })
+  }
+  const affected = new Set(findings.map((item) => item.sessionId))
+  return {
+    sessions: sessions.length,
+    affected: affected.size,
+    files: sessions,
+    findings,
+    byPlugin: groupCauses(findings),
   }
 }
 
-export async function noteSessionFault(dataDir, { sessionId, error }) {
-  assertSessionId(sessionId)
-  const store = await readFaultStore(dataDir)
-  const list = Array.isArray(store.sessions[sessionId]) ? store.sessions[sessionId] : []
-  list.push({ at: new Date().toISOString(), error: String(error || '').slice(0, 4000) })
-  if (list.length > 20) list.splice(0, list.length - 20)
-  store.sessions[sessionId] = list
-  await atomicWrite(join(dataDir, FAULT_FILE), JSON.stringify(store))
-  return repeatedFault(list.map((item) => item.error))
+function translate(value, map) {
+  return typeof value === 'number' && map.has(value) ? map.get(value) : value
 }
 
-async function loadFaultErrors(dataDir, sessionId) {
-  const store = await readFaultStore(dataDir)
-  const list = store.sessions?.[sessionId]
-  return Array.isArray(list) ? list.map((item) => item.error) : []
+function rewriteRefs(value, map, depth) {
+  if (!value || typeof value !== 'object') return false
+  let changed = false
+  if (Array.isArray(value)) {
+    for (const item of value) if (rewriteRefs(item, map, depth + 1)) changed = true
+    return changed
+  }
+  for (const key of Object.keys(value)) {
+    if (key === 'seq' && depth === 0) continue
+    const item = value[key]
+    if (SEQ_ARRAYS.has(key) && Array.isArray(item)) {
+      const next = item.map((entry) => translate(entry, map))
+      if (next.some((entry, index) => entry !== item[index])) {
+        value[key] = next
+        changed = true
+      }
+      continue
+    }
+    if (SEQ_KEYS.has(key) && typeof item === 'number') {
+      const next = translate(item, map)
+      if (next !== item) {
+        value[key] = next
+        changed = true
+      }
+      continue
+    }
+    if (item && typeof item === 'object' && rewriteRefs(item, map, depth + 1)) changed = true
+  }
+  return changed
 }
 
-async function clearFaults(dataDir, sessionId) {
-  const store = await readFaultStore(dataDir)
-  if (!store.sessions[sessionId]) return
-  delete store.sessions[sessionId]
-  await atomicWrite(join(dataDir, FAULT_FILE), JSON.stringify(store))
+function planRecords(records) {
+  const events = records.filter((record) => record.role === 'event')
+  const anchor = events.find((record) => surfaceAppend(record.event) && record.event.type === 'system/message')
+  const anchorAt = anchor ? records.indexOf(anchor) : -1
+  const racing = []
+  if (anchorAt >= 0) {
+    for (let i = 0; i < anchorAt; i += 1) {
+      if (records[i].role === 'event' && surfaceAppend(records[i].event)) racing.push(i)
+    }
+  }
+  let next = records
+  const actions = []
+  if (racing.length && anchor) {
+    const moving = racing.map((index) => records[index])
+    const drop = new Set(racing)
+    next = records.filter((_, index) => !drop.has(index))
+    const at = next.indexOf(anchor)
+    for (const record of moving) record.frame = anchor.frame
+    next.splice(at + 1, 0, ...moving)
+    actions.push('unprotected_head')
+  }
+  const seqEvents = next.filter((record) => record.role === 'event')
+  const map = new Map()
+  seqEvents.forEach((record, index) => {
+    const old = record.event.seq
+    if (typeof old === 'number') map.set(old, index)
+    if (old !== index) {
+      record.event.seq = index
+      record.changed = true
+    }
+  })
+  for (const record of seqEvents) {
+    if (rewriteRefs(record.event, map, 0)) record.changed = true
+    if (record.event.type === 'turn/end' && record.event.data && record.event.data.reason === null) {
+      record.event.data.reason = { kind: 'interrupted' }
+      record.changed = true
+      if (!actions.includes('empty_turn_end')) actions.push('empty_turn_end')
+    }
+  }
+  if (!next.some((record) => record.changed) && actions.length === 0) return null
+  if (!actions.length) return null
+  return { records: next, actions }
 }
 
-export async function repairSession(opts) {
+function encodeFrames(loaded, records) {
+  const frames = loaded.frames.map((frame, index) => {
+    const group = records.filter((record) => record.frame === index)
+    const body = group.map((record) => (record.changed ? JSON.stringify(record.event) : record.rawLine)).join('\n')
+    const text = body.length ? `${body}\n` : ''
+    if (frame.raw && text === frame.text) return frame.raw
+    const bytes = Buffer.from(text)
+    return loaded.zstd ? zstdCompressSync(bytes) : bytes
+  })
+  return loaded.zstd ? Buffer.concat(frames) : frames[0]
+}
+
+function artifactOf(records) {
+  const header = headerOf(records)
+  const events = eventsOf(records)
+  return { header, events, inheritedEventCount: 0 }
+}
+
+async function readPackageMain(file) {
+  const pkg = JSON.parse(await readFile(file, 'utf8'))
+  const exp = pkg.exports?.['.']
+  const main = (exp && typeof exp === 'object' ? exp.default : exp) || pkg.main || 'lib/index.js'
+  return join(file, '..', main)
+}
+
+async function importRestore(file) {
+  let entry = file
+  if (entry.endsWith('package.json')) entry = await readPackageMain(entry)
+  const mod = await import(pathToFileURL(entry).href)
+  const restore = mod.restoreReleasedV4Artifact
+  if (typeof restore !== 'function') return null
+  return { restore, via: entry }
+}
+
+const PACKAGE_RELS = [
+  ['node_modules', '@deepseek-ai', 'dsh-session-format-v3-to-v4', 'package.json'],
+  ['node_modules', '@deepseek-ai', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-session-format-v3-to-v4', 'package.json'],
+]
+
+async function officialCandidates(opts) {
+  const files = []
+  const explicit = opts.officialModule || opts.env?.UNDOHAVEN_SESSION_RESTORE_MODULE
+  if (typeof explicit === 'string' && explicit) files.push(explicit)
+  const roots = []
+  if (opts.dshHome) {
+    roots.push(opts.dshHome)
+    try {
+      const profiles = await readdir(join(opts.dshHome, 'profiles'))
+      for (const name of profiles) roots.push(join(opts.dshHome, 'profiles', name))
+    } catch {
+      /* no profiles */
+    }
+  }
+  if (typeof opts.appRoot === 'string' && opts.appRoot) roots.push(opts.appRoot)
+  for (const root of roots) {
+    for (const rel of PACKAGE_RELS) files.push(join(root, ...rel))
+  }
+  return files
+}
+
+export async function locateOfficialSessionRestore(opts = {}) {
+  if (typeof opts.officialRestore === 'function') return { restore: opts.officialRestore, via: 'option' }
+  for (const file of await officialCandidates(opts)) {
+    try {
+      const loaded = await importRestore(file)
+      if (loaded) return loaded
+    } catch {
+      /* try the next host copy */
+    }
+  }
+  try {
+    const mod = await import(OFFICIAL_NAME)
+    if (typeof mod.restoreReleasedV4Artifact === 'function') {
+      return { restore: mod.restoreReleasedV4Artifact, via: OFFICIAL_NAME }
+    }
+  } catch {
+    /* the host package is not installed next to this tool */
+  }
+  return null
+}
+
+async function verifyBuf(buf, located) {
+  const loaded = loadLog(buf)
+  if (loaded.error) throw new Error(loaded.error)
+  const artifact = artifactOf(recordsFrom(loaded))
+  if (!artifact.header) throw new Error('no header')
+  const types = new Set(artifact.events.map((event) => event.type))
+  await located.restore(artifact, types)
+}
+
+function stampOf(now) {
+  return new Date(now).toISOString().replace(/[:.]/g, '-')
+}
+
+async function rollbackSessions(opts, snapshotId, sessionIds, files) {
+  const failed = []
+  for (const sessionId of sessionIds) {
+    try {
+      await restoreSnapshot({
+        dataDir: opts.dataDir,
+        dshHome: opts.dshHome,
+        agentsHome: opts.agentsHome,
+        dek: opts.dek,
+        env: opts.env,
+        id: snapshotId,
+        scope: 'session',
+        session: sessionId,
+        includeCredentials: false,
+        skipLockCheck: true,
+        skipSafety: true,
+        cloud: null,
+      })
+    } catch (error) {
+      failed.push(error)
+    }
+  }
+  if (failed.length) {
+    for (const file of files) {
+      if (!file.corrupt) continue
+      try {
+        await copyFile(file.corrupt, file.abs)
+      } catch {
+        /* the encrypted snapshot is still the copy of record */
+      }
+    }
+  }
+}
+
+async function readUndo(dataDir) {
+  try {
+    const parsed = JSON.parse(await readFile(join(dataDir, UNDO_FILE), 'utf8'))
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.repairs)) return { repairs: [] }
+    return parsed
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+    return { repairs: [] }
+  }
+}
+
+export async function repairBrokenSessions(opts) {
   if (opts.tier !== 'pro') throw proRequired()
-  assertSessionId(opts.sessionId)
-  const samples = Array.isArray(opts.errors) ? opts.errors.map(String) : await loadFaultErrors(opts.dataDir, opts.sessionId)
-  const report = repeatedFault(samples)
-  if (!report.poisoned && !opts.force) {
-    throw new HouhuiError(
-      'not_repeated',
-      '还没看到同一个位置连续两次 400。会话没有改。',
-      'The same 400 location has not come back twice. The session was not changed.',
-    )
-  }
-  const sample = report.sample || (samples.length ? parseProviderError(samples.at(-1)) : null)
-  if (!sample) {
-    throw new HouhuiError('need_error', '需要 400 的报错原文', 'Pass the 400 error text')
-  }
-  const files = await findSessionLogs(opts.dshHome, opts.sessionId)
-  if (!files.length) {
+  const installed = await installedNames(opts)
+  const files = await listV4Sessions(opts.dshHome)
+  const wanted = opts.sessionId ? files.filter((file) => file.sessionId === opts.sessionId) : files
+  if (opts.sessionId && !wanted.length) {
     throw new HouhuiError('no_session', '没有找到这个会话的日志', `No session log for ${opts.sessionId}`)
   }
-  const decoded = []
-  for (const file of files) {
+  const plans = []
+  const findings = []
+  for (const file of wanted) {
     const buf = await readFile(file.abs)
-    let body
-    try {
-      body = decodeSession(buf)
-    } catch (error) {
-      throw new HouhuiError('broken_session', '会话日志解不开', `Session log could not be read: ${error.message}`)
+    const loaded = loadLog(buf)
+    if (loaded.error) {
+      findings.push({ sessionId: file.sessionId, rel: file.rel, code: 'unreadable', repairable: false, plugin: null, sourceKind: null, seq: null, type: null, url: null })
+      continue
     }
-    const plan = repairEvents(body.events, sample)
-    if (!plan.changed) throw cannotLocate(sample)
-    decoded.push({ ...file, ...body, plan })
+    const records = recordsFrom(loaded)
+    const mine = examEvents(eventsOf(records), { sessionId: file.sessionId, rel: file.rel, installed })
+    findings.push(...mine)
+    const plan = planRecords(records)
+    if (!plan) continue
+    plans.push({ ...file, loaded, plan, original: buf })
   }
-  if (!opts.skipLockCheck) {
-    const { assertDshStopped } = await import('./lock.js')
-    await assertDshStopped(opts.dshHome, opts.env)
+  if (!plans.length) {
+    return {
+      ok: true,
+      repaired: false,
+      rolledBack: false,
+      tier: 'pro',
+      snapshotId: null,
+      verified: null,
+      verifyError: null,
+      files: [],
+      findings,
+      byPlugin: groupCauses(findings),
+    }
   }
+  if (!opts.dek) {
+    throw new HouhuiError('no_keys', '修复前要先有本地密钥，才能加密留底。', 'Repair needs local keys so the snapshot can be encrypted.')
+  }
+  if (!opts.skipLockCheck) await assertDshStopped(opts.dshHome, opts.env || process.env)
+  const ids = new Set(plans.map((file) => file.sessionId))
   const snapshot = await createSnapshot({
     dataDir: opts.dataDir,
     dshHome: opts.dshHome,
@@ -397,66 +599,111 @@ export async function repairSession(opts) {
     cloud: null,
     includeCredentials: false,
     kind: 'pre-repair',
-    tags: ['session-repair', 'pre-repair', opts.sessionId],
-    select: (file) => file.root === 'dsh' && file.rel.startsWith('sessions/') && file.rel.split('/').includes(opts.sessionId),
+    tags: ['guard', 'session-repair', 'pre-repair'],
+    select: (file) => file.root === 'dsh' && file.rel.startsWith('sessions/') && file.rel.split('/').some((part) => ids.has(part)),
   })
-  const written = []
-  for (const file of decoded) {
-    const bytes = encodeSession(file.plan.events, { zstd: file.zstd })
-    let mode = 0o600
-    try {
-      mode = (await stat(file.abs)).mode & 0o777
-    } catch {
-      mode = 0o600
+  if (!snapshot?.id) throw new HouhuiError('snapshot_failed', '修复前的加密快照没有写成。', 'The pre-repair encrypted snapshot was not written.')
+  const stamp = stampOf(opts.now || Date.now())
+  const committed = []
+  try {
+    for (const file of plans) {
+      const bytes = encodeFrames(file.loaded, file.plan.records)
+      const corrupt = `${file.abs}.corrupt-${stamp}`
+      let mode = 0o600
+      try {
+        mode = (await stat(file.abs)).mode & 0o777
+      } catch {
+        mode = 0o600
+      }
+      await rename(file.abs, corrupt)
+      try {
+        await mkdir(join(file.abs, '..'), { recursive: true })
+        await atomicWrite(file.abs, bytes, mode || 0o600)
+      } catch (error) {
+        await rename(corrupt, file.abs).catch(() => {})
+        throw error
+      }
+      committed.push({ ...file, corrupt, bytes })
     }
-    await mkdir(join(file.abs, '..'), { recursive: true })
-    await atomicWrite(file.abs, bytes, mode || 0o600)
-    written.push({ rel: file.rel, action: file.plan.action, seqs: file.plan.seqs })
-  }
-  const undo = {
-    snapshotId: snapshot.id,
-    sessionId: opts.sessionId,
-    at: new Date().toISOString(),
-    files: written,
-  }
-  await atomicWrite(join(opts.dataDir, UNDO_FILE), JSON.stringify(undo))
-  await clearFaults(opts.dataDir, opts.sessionId)
-  const link = SESSION_FAULTS.find((item) => item.id === sample.kind)?.discussion || null
-  return {
-    snapshotId: snapshot.id,
-    sessionId: opts.sessionId,
-    kind: sample.kind,
-    action: written[0]?.action || null,
-    seqs: written.flatMap((file) => file.seqs),
-    files: written,
-    discussion: link,
-    undoCommand: 'undohaven guard undo',
+    const located = await locateOfficialSessionRestore(opts)
+    if (!located) {
+      const error = new Error('official session restore was not found')
+      error.code = 'official_restore_missing'
+      throw error
+    }
+    for (const file of committed) {
+      await verifyBuf(file.bytes, located)
+    }
+    const journal = await readUndo(opts.dataDir)
+    journal.repairs.push({
+      snapshotId: snapshot.id,
+      at: new Date(opts.now || Date.now()).toISOString(),
+      sessionIds: [...ids],
+      files: committed.map((file) => ({ rel: file.rel, corrupt: file.corrupt, actions: file.plan.actions })),
+      undone: false,
+    })
+    await atomicWrite(join(opts.dataDir, UNDO_FILE), JSON.stringify(journal))
+    return {
+      ok: true,
+      repaired: true,
+      rolledBack: false,
+      tier: 'pro',
+      snapshotId: snapshot.id,
+      verified: located.via,
+      verifyError: null,
+      files: committed.map((file) => ({
+        rel: file.rel,
+        sessionId: file.sessionId,
+        corrupt: file.corrupt,
+        actions: file.plan.actions,
+      })),
+      findings,
+      byPlugin: groupCauses(findings),
+      undoCommand: 'undohaven guard undo',
+    }
+  } catch (error) {
+    await rollbackSessions(opts, snapshot.id, [...ids], committed)
+    return {
+      ok: false,
+      repaired: false,
+      rolledBack: true,
+      tier: 'pro',
+      snapshotId: snapshot.id,
+      verified: null,
+      verifyError: String(error.message || error).slice(0, 300),
+      code: error.code || 'verify_failed',
+      files: committed.map((file) => ({
+        rel: file.rel,
+        sessionId: file.sessionId,
+        corrupt: file.corrupt,
+        actions: file.plan.actions,
+      })),
+      findings,
+      byPlugin: groupCauses(findings),
+    }
   }
 }
 
-export async function undoSessionRepair(opts) {
-  let undo
-  try {
-    undo = JSON.parse(await readFile(join(opts.dataDir, UNDO_FILE), 'utf8'))
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error
-    throw new HouhuiError('no_repair', '还没有可撤销的会话修复', 'There is no session repair to undo')
+export async function undoBrokenSessionRepair(opts) {
+  if (opts.tier !== 'pro') throw proRequired()
+  if (!opts.dek) {
+    throw new HouhuiError('no_keys', '撤销要先解开本地密钥。', 'Undo needs the local keys.')
   }
-  if (!undo?.snapshotId || !undo.sessionId) {
-    throw new HouhuiError('no_repair', '还没有可撤销的会话修复', 'There is no session repair to undo')
+  const journal = await readUndo(opts.dataDir)
+  const pending = [...journal.repairs].reverse().find((item) => item && item.undone !== true && item.snapshotId)
+  if (!pending) {
+    throw new HouhuiError('nothing_to_undo', '没有可撤销的会话修复。', 'There is no session repair to undo.')
   }
-  const restored = await restoreSnapshot({
-    dataDir: opts.dataDir,
-    dshHome: opts.dshHome,
-    agentsHome: opts.agentsHome,
-    dek: opts.dek,
-    env: opts.env,
-    id: undo.snapshotId,
-    scope: 'session',
-    session: undo.sessionId,
-    includeCredentials: false,
-    skipLockCheck: opts.skipLockCheck,
-    skipSafety: opts.skipSafety,
-  })
-  return { ...restored, sessionId: undo.sessionId, snapshotId: undo.snapshotId }
+  if (!opts.skipLockCheck) await assertDshStopped(opts.dshHome, opts.env || process.env)
+  await rollbackSessions(opts, pending.snapshotId, pending.sessionIds || [], [])
+  pending.undone = true
+  pending.undoneAt = new Date().toISOString()
+  await atomicWrite(join(opts.dataDir, UNDO_FILE), JSON.stringify(journal))
+  return {
+    ok: true,
+    snapshotId: pending.snapshotId,
+    sessionIds: pending.sessionIds || [],
+    zh: '已用修复前的加密快照把会话写回去。旁边的 .corrupt 文件仍留着原字节。',
+    en: 'Wrote the session back from the encrypted pre-repair snapshot. The .corrupt file beside it still has the original bytes.',
+  }
 }

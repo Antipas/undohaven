@@ -9,7 +9,7 @@ This page is an unofficial third-party note. It is not a harness product page.
 
 Unofficial third-party tool, compatible with dsh. Not affiliated with the harness authors.
 
-UndoHaven Pro / Guard can try to open a session that keeps failing with the same 400, and it can put profile settings back after the startup recovery button moves them aside. It does not repair every broken session. A repair always starts with an encrypted snapshot, and `undohaven guard undo` puts that session back in one step.
+UndoHaven Pro / Guard can try to open a session that keeps failing with the same 400, and it can put profile settings back after the startup recovery button moves them aside. It does not repair every broken session. A repair always starts with an encrypted snapshot, and `undohaven guard undo 400` puts that session back in one step. The v4 session first aid stays on `undohaven guard repair` and `undohaven guard undo sessions`.
 
 These notes quote the reports. They are one more way to try, not a promise that a session will open.
 
@@ -64,8 +64,8 @@ Guard also keeps an encrypted version whenever `cordis.patch.yml` actually chang
 
 ```bash
 undohaven guard fault --session <id> --error '<paste the 400>'
-undohaven guard repair --session <id>
-undohaven guard undo
+undohaven guard repair 400 --session <id>
+undohaven guard undo 400
 undohaven guard config
 undohaven guard config-restore --profile desktop
 undohaven guard config-restore --profile desktop --item locale --from <snapshot>

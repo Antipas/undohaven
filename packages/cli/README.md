@@ -16,11 +16,19 @@ undohaven list
 undohaven restore --to SNAPSHOT_ID --scope all
 undohaven restore --to SNAPSHOT_ID --scope tasks
 undohaven restore --to SNAPSHOT_ID --scope session --session SESSION_ID
+undohaven drop ./notes.txt
+undohaven take 'https://undohaven.com/d/drop_…#k=…'
 ```
+
+`undohaven drop` needs no account and no passphrase. It seals the file locally and uploads ciphertext. The key stays in the link fragment. Default expiry is 1 hour (`--hours 1|6|24|48`). `undohaven take` writes the file. Quote the URL.
 
 `--scope tasks` puts scheduled tasks from the snapshot back and leaves tasks that were created later. `--scope session` writes that one session back and lists it again. Other sessions stay as they are.
 
 If dsh will not start, `undohaven rescue` lists local snapshots and `undohaven rescue --to SNAPSHOT_ID` writes that profile's `package.json`, `pnpm-lock.yaml`, and `cordis.patch.yml` back. It does not need dsh to be running. Quit dsh first if it is still up.
+
+`npx undohaven doctor` checks the profile when dsh itself will not start. The free command is read-only. It also reports official `@deepseek-ai/dsh-*` packages that shadow the host, and a static hint for plugins that still look tied to the pre-0.2.3 tool executor or an exact `0.2.2` pin. `undohaven doctor repair` and `undohaven doctor undo` are part of Pro: repair encrypts a snapshot of the profile, including recent startup logs, before it writes. See `docs/doctor.md`.
+
+`npx undohaven rescue` is the same kind of out-of-host scan for `startup failed: 2 required plugins did not activate`. It names the required ids when the log has them, and any plugin that lists `@deepseek-ai/dsh-*` as its own dependency. `undohaven rescue disable` is Pro and only edits the plugin row after an encrypted snapshot. `undohaven rescue --to SNAPSHOT_ID` still writes a snapshot's profile files back when dsh is not running. See `docs/rescue.md`.
 
 `undohaven guard history <plugin>` lists every recorded point for that plugin. `undohaven guard rollback <plugin> --to <snapshot-or-version>` puts that one package spec back. Pro is required for rollback. A scan or diff prints the plugin's declared capabilities, including `dshhub.permissions.network`, and what changed since the previous version. UndoHaven is an unofficial third-party tool compatible with dsh. It is not affiliated with dsh's authors.
 

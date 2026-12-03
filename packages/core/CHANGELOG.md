@@ -1,8 +1,12 @@
 # Changelog
 
-## 0.1.16
+## Unreleased
 
-Guard can repair a session that keeps returning the same 400. Known cases are a lone UTF-16 surrogate, an interrupted reasoning-only assistant message, and a literal image token. Anything else rolls the log back to the event before that message. The session is encrypted into a snapshot first, and that snapshot can be restored in one step. A wiped `cordis.patch.yml` (empty `[]` beside a `.bak-*` file) is reported on startup. Each real change to that file keeps an encrypted version so one entry can be put back. Host rows from the backup are restored; third-party rows stay disabled.
+`startupCheckup`, `repairStartup`, and `undoStartupRepair` add the external startup checkup behind `undohaven doctor`. The checkup also reports official `@deepseek-ai/dsh-*` packages that shadow the host, names the bundle that installed them, and keeps a static 0.2.3-alpha.3 hint. `rescueScan` and `rescueDisable` name required plugins from the startup log and disable the suspect row without starting the host. Encrypted temporary drops: `dropFile` / `takeDrop`, fragment key, and `inspectPublicUpload`.
+
+Bad-session first aid stays inside Pro / Guard. `inspectSessionHome` reads v4 session logs and names the plugin when a broken record's `source.kind` is `plugin:<id>`. `preflightPlugin` blocks a package that appends a surface message from `agent/pre-step`. `repairBrokenSessions` fixes a surface event that ran ahead of the protected system head, and a `turn/end` whose `reason` is null. It encrypts a snapshot and renames the original to `.corrupt-<time>` before writing. The host `restoreReleasedV4Artifact` has to accept the file; otherwise the snapshot is written back. `undoBrokenSessionRepair` uses `session-repair-undo.json`. `watchStorages().stop()` waits until an in-flight storage capture finishes, so a following delete does not race that write.
+
+A repeated 400 at the same message slot is a separate repair (`repairSession`). Known cases are a lone UTF-16 surrogate, an interrupted reasoning-only assistant message, and a literal image token. Anything else rolls the log back to the event before that message. That path keeps its own journal, `repair-undo.json`. A wiped `cordis.patch.yml` (empty `[]` beside a `.bak-*` file) is reported on startup. Each real change to that file keeps an encrypted version so one entry can be put back. Host rows from the backup are restored; third-party rows stay disabled. No version bump in this change.
 
 ## 0.1.15
 

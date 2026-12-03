@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { newDeviceLabel } from 'undohaven-core'
 import {
@@ -7,6 +8,12 @@ import {
   cloudFromConfig,
   createSnapshot,
   doctor,
+  readShippedRelease,
+  startupCheckup,
+  repairStartup,
+  rescueScan,
+  rescueDisable,
+  undoStartupRepair,
   establishKeys,
   exportArchive,
   UPGRADE,
@@ -38,12 +45,18 @@ import {
   noteSessionFault,
   repairSession,
   undoSessionRepair,
+  routeGuardRepair,
+  routeGuardUndo,
   inspectWipedProfiles,
   listConfigVersions,
   restoreProfileConfig,
   matchBlock,
   loadBlocklist,
+  preflightPlugin,
   ROLLBACK_LIMIT,
+  inspectSessionHome,
+  repairBrokenSessions,
+  undoBrokenSessionRepair,
   rotatePassphrase,
   saveConfig,
   collectPluginState,
@@ -56,6 +69,9 @@ import {
   saveKeyFile,
   unlockPassphrase,
   upgradeRuntime,
+  DROP_HINT,
+  dropFile,
+  takeDrop,
 } from 'undohaven-core'
 
 function parseArgs(argv) {
@@ -182,19 +198,113 @@ function emit(ctx, payload) {
   else console.log(payload.text)
 }
 
-async function cmdDoctor(ctx) {
-  const report = await doctor(ctx.dshHome)
+function doctorOpts(ctx, flags) {
+  return {
+    env: ctx.env,
+    runtimeFile: typeof flags.runtime === 'string' ? flags.runtime : undefined,
+    appRoot: typeof flags['app-root'] === 'string' ? flags['app-root'] : undefined,
+    appAsar: typeof flags['app-asar'] === 'string' ? flags['app-asar'] : undefined,
+    shippedVersion: typeof flags.release === 'string' ? flags.release : undefined,
+  }
+}
+
+function formatStartupFinding(item) {
+  const lines = [`[${item.level}] ${item.code} ${item.path}`, `  ${item.zh}`, `  ${item.en}`]
+  if (item.quote) lines.push(`  ${item.quote}`)
+  if (item.url) lines.push(`  ${item.url}`)
+  return lines.join('\n')
+}
+
+async function cmdDoctor(ctx, flags, positionals) {
+  const action = positionals[0] || 'check'
+  if (action === 'repair') return cmdDoctorRepair(ctx, flags)
+  if (action === 'undo') return cmdDoctorUndo(ctx, flags)
+  if (action !== 'check') {
+    throw new HouhuiError('bad_doctor', '用法：undohaven doctor [repair|undo]', 'Usage: undohaven doctor [repair|undo]')
+  }
+  const startup = await startupCheckup(ctx.dshHome, doctorOpts(ctx, flags))
+  const home = await doctor(ctx.dshHome, ctx.env)
+  const startupBom = new Set(startup.findings.filter((item) => item.code === 'utf8_bom').map((item) => item.path))
+  const homeFindings = home.findings.filter((item) => !(item.code === 'bom' && startupBom.has(item.path)))
+  const findings = [...startup.findings, ...homeFindings]
+  const errors = findings.filter((item) => item.level === 'error').length
+  const warnings = findings.filter((item) => item.level === 'warn').length
+  const report = {
+    dshHome: ctx.dshHome,
+    mode: 'read-only',
+    ok: errors === 0,
+    errors,
+    warnings,
+    findings,
+    shipped: startup.shipped,
+    notes: startup.notes,
+    profiles: startup.profiles,
+  }
   if (ctx.json) {
     console.log(JSON.stringify(report))
   } else {
-    console.log(bi(`检查 ${ctx.dshHome}`, `Checked ${ctx.dshHome}`))
-    if (report.findings.length === 0) console.log(bi('没有发现问题', 'No findings'))
-    for (const item of report.findings) {
-      console.log(`[${item.level}] ${item.code} ${item.path}\n  ${item.zh}\n  ${item.en}`)
+    console.log(bi(
+      `启动体检 ${ctx.dshHome}（只读，dsh 没启动也能跑）`,
+      `Startup checkup ${ctx.dshHome} (read-only, runs when dsh is not running)`,
+    ))
+    if (findings.length === 0) console.log(bi('没有发现问题', 'No findings'))
+    for (const item of findings) console.log(formatStartupFinding(item))
+    for (const note of startup.notes) {
+      console.log(`note ${note.code}\n  ${note.zh}\n  ${note.en}\n  ${note.quote}\n  ${note.url}`)
     }
-    console.log(bi(`${report.errors} 个错误，${report.warnings} 个警告`, `${report.errors} errors, ${report.warnings} warnings`))
+    console.log(bi(`${errors} 个错误，${warnings} 个警告`, `${errors} errors, ${warnings} warnings`))
+    if (errors > 0) {
+      console.log(bi(
+        '免费版只报告。Pro 可以 undohaven doctor repair，修复前会加密留底，之后 undohaven doctor undo。',
+        'The free checkup only reports. Pro can run undohaven doctor repair, which encrypts a snapshot first, then undohaven doctor undo.',
+      ))
+    }
   }
   return report.ok ? 0 : 1
+}
+
+async function cmdDoctorRepair(ctx, flags) {
+  const { tier } = await guardTier(ctx)
+  if (tier !== 'pro') {
+    await repairStartup({ tier, dshHome: ctx.dshHome, dataDir: ctx.dataDir, env: ctx.env })
+  }
+  const dek = await ensureDek(ctx)
+  const result = await repairStartup({
+    ...doctorOpts(ctx, flags),
+    tier,
+    dek,
+    dshHome: ctx.dshHome,
+    dataDir: ctx.dataDir,
+    install: flags['no-install'] === true || flags['no-install'] === 'true' ? false : undefined,
+  })
+  const summary = result.repaired
+    ? bi(
+      `已先加密留底 ${result.snapshotId}，再修复。撤销：undohaven doctor undo。半解压目录删了不会在撤销时放回来。`,
+      `Encrypted snapshot ${result.snapshotId} was taken before the repair. Undo: undohaven doctor undo. Removed half-extracted directories are not put back.`,
+    )
+    : bi('没有可以自动修的项目。', 'Nothing repairable was found.')
+  const detail = (result.actions || []).map((action) => `${action.action || 'action'} ${action.profile || ''} ${action.path || ''}`.trim())
+  const installs = (result.install || []).map((item) => `install ${item.profile}: ${item.installed ? 'ok' : item.reason}`)
+  const text = [summary, ...detail, ...installs].filter(Boolean).join('\n')
+  emit(ctx, { text, ...result, tier })
+  return result.repaired && result.errors > 0 ? 1 : 0
+}
+
+async function cmdDoctorUndo(ctx) {
+  const { tier } = await guardTier(ctx)
+  if (tier !== 'pro') {
+    await undoStartupRepair({ tier, dshHome: ctx.dshHome, dataDir: ctx.dataDir, env: ctx.env })
+  }
+  const dek = await ensureDek(ctx)
+  const result = await undoStartupRepair({
+    tier,
+    dek,
+    dshHome: ctx.dshHome,
+    dataDir: ctx.dataDir,
+    env: ctx.env,
+  })
+  emit(ctx, { text: bi(result.zh, result.en), ...result })
+  return 0
 }
 
 async function ensureDek(ctx) {
@@ -713,13 +823,17 @@ async function guardTier(ctx) {
 }
 
 async function cmdRescue(ctx, flags, positionals) {
-  const action = positionals[0] && positionals[0] !== 'restore' ? positionals[0] : (flags.to ? 'restore' : 'list')
+  const action = positionals[0] && positionals[0] !== 'restore' ? positionals[0] : (flags.to ? 'restore' : 'scan')
   if (action === 'list' || action === 'ls') {
     const rows = await listSnapshots({ dataDir: ctx.dataDir, allowCloudFailure: true })
     const lines = rows.map((row) => `${row.createdAt}  ${row.id}  ${row.kind}  ${row.files ?? '?'} files`)
     emit(ctx, { text: lines.join('\n') || bi('还没有快照。dsh 没启动也可以先拍一份。', 'No snapshots yet. You can take one even when dsh is not running.'), snapshots: rows })
     return 0
   }
+  if (action === 'sessions') return cmdSessionExam(ctx, flags, 'rescue')
+  if (action === 'scan') return cmdRescueScan(ctx, flags)
+  if (action === 'disable') return cmdRescueDisable(ctx, flags)
+  if (action === 'undo') return cmdDoctorUndo(ctx)
   const id = flags.to || positionals[1]
   if (!id) throw new HouhuiError('need_target', '用法：undohaven rescue --to <快照>', 'Usage: undohaven rescue --to <snapshot>')
   const dek = await ensureDek(ctx)
@@ -736,6 +850,197 @@ async function cmdRescue(ctx, flags, positionals) {
     text: bi(`已把 profile 的 package.json、pnpm-lock 和 cordis.patch.yml 写回到 ${result.id}。dsh 不需要在运行。`, `Wrote profile package.json, pnpm-lock, and cordis.patch.yml from ${result.id}. dsh does not need to be running.`),
     ...result,
   })
+  return 0
+}
+
+async function rescueOpts(ctx, flags) {
+  const shipped = await readShippedRelease(doctorOpts(ctx, flags))
+  return { ...doctorOpts(ctx, flags), shipped: shipped.version }
+}
+
+async function cmdRescueScan(ctx, flags) {
+  const report = await rescueScan(ctx.dshHome, await rescueOpts(ctx, flags))
+  if (ctx.json) {
+    console.log(JSON.stringify(report))
+  } else {
+    console.log(bi(
+      `宿主外急救 ${ctx.dshHome}（只读，不启动 dsh）`,
+      `Out-of-host rescue scan ${ctx.dshHome} (read-only, does not start dsh)`,
+    ))
+    if (report.findings.length === 0) console.log(bi('没有发现把宿主包写成依赖的插件。', 'No plugin declares a host package as its own dependency.'))
+    for (const item of report.findings) console.log(formatStartupFinding(item))
+    console.log(bi(
+      '停用嫌疑插件：undohaven rescue disable（Pro，先加密快照）。回到一份快照：undohaven rescue --to <id>。撤销刚才的停用：undohaven rescue undo。',
+      'Disable the suspect: undohaven rescue disable (Pro, snapshot first). Roll back to a snapshot: undohaven rescue --to <id>. Undo the disable: undohaven rescue undo.',
+    ))
+  }
+  return report.ok ? 0 : 1
+}
+
+async function cmdRescueDisable(ctx, flags) {
+  const { tier } = await guardTier(ctx)
+  if (tier !== 'pro') {
+    await rescueDisable({ tier, dshHome: ctx.dshHome, dataDir: ctx.dataDir, env: ctx.env })
+  }
+  const dek = await ensureDek(ctx)
+  const result = await rescueDisable({
+    ...(await rescueOpts(ctx, flags)),
+    tier,
+    dek,
+    dshHome: ctx.dshHome,
+    dataDir: ctx.dataDir,
+  })
+  const text = result.repaired
+    ? bi(
+      `已先加密留底 ${result.snapshotId}，再停用嫌疑插件行。不需要 dsh 在运行。撤销：undohaven rescue undo。`,
+      `Encrypted snapshot ${result.snapshotId} was taken before disabling the suspect plugin row. dsh does not need to be running. Undo: undohaven rescue undo.`,
+    )
+    : bi('没有可以在宿主外面停用的嫌疑插件。', 'No suspect plugin can be disabled from outside the host.')
+  emit(ctx, { text, ...result, tier })
+  return result.repaired && result.errors > 0 ? 1 : 0
+}
+
+function formatSessionFinding(item) {
+  const cause = item.plugin ? `cause ${item.sourceKind || 'plugin'} plugin ${item.plugin}` : (item.sourceKind ? `source ${item.sourceKind}` : '')
+  return `${item.sessionId}  ${item.code}  seq ${item.seq ?? '-'}  ${item.type || '-'}  ${cause}`.trim()
+}
+
+async function cmdSessionExam(ctx, flags, from) {
+  const report = await inspectSessionHome(ctx.dshHome, {
+    env: ctx.env,
+    sessionId: typeof flags.session === 'string' ? flags.session : undefined,
+  })
+  const lines = [
+    bi(
+      `会话体检 ${ctx.dshHome}（只读）。${report.affected} / ${report.sessions} 份 v4 会话有问题。`,
+      `Session exam ${ctx.dshHome} (read-only). ${report.affected} of ${report.sessions} v4 sessions have a problem.`,
+    ),
+    ...report.byPlugin.map((item) => `plugin ${item.plugin}  ${item.sourceKind}  sessions ${item.sessions.length}`),
+    ...report.findings.map((item) => formatSessionFinding(item)),
+  ]
+  if (from === 'rescue') {
+    lines.push(bi(
+      '这是只读体检。Pro 修复：undohaven guard repair。安装前拦截：undohaven guard preflight <插件目录>。',
+      'This exam is read-only. Pro repair: undohaven guard repair. Before install: undohaven guard preflight <plugin-dir>.',
+    ))
+  }
+  emit(ctx, { text: lines.filter(Boolean).join('\n'), ...report })
+  return report.affected ? 1 : 0
+}
+
+async function undoJournalTimes(dataDir) {
+  let poisonAt = 0
+  try {
+    const body = JSON.parse(await readFile(join(dataDir, 'repair-undo.json'), 'utf8'))
+    if (body?.snapshotId) poisonAt = Date.parse(body.at) || 0
+  } catch {
+    poisonAt = 0
+  }
+  let sessionAt = 0
+  try {
+    const body = JSON.parse(await readFile(join(dataDir, 'session-repair-undo.json'), 'utf8'))
+    const pending = [...(body?.repairs || [])].reverse().find((item) => item && item.undone !== true && item.snapshotId)
+    if (pending) sessionAt = Date.parse(pending.at) || 0
+  } catch {
+    sessionAt = 0
+  }
+  return { poisonAt, sessionAt }
+}
+
+async function cmdGuardRepair(ctx, flags, positionals, tier) {
+  const route = routeGuardRepair({ positionals, flags })
+  if (route.kind === 'poison') {
+    if (!route.sessionId) {
+      throw new HouhuiError('need_session', '用法：undohaven guard repair 400 --session <id> [--error <400 原文>]', 'Usage: undohaven guard repair 400 --session <id> [--error <400 text>]')
+    }
+    const errors = flags.error ? (Array.isArray(flags.error) ? flags.error : [flags.error]) : []
+    for (const error of errors) {
+      if (typeof error !== 'string') continue
+      await noteSessionFault(ctx.dataDir, { sessionId: route.sessionId, error })
+    }
+    let dek = null
+    if (tier === 'pro') dek = (await loadDek(ctx.dataDir)).dek
+    const result = await repairSession({
+      tier,
+      dataDir: ctx.dataDir,
+      dshHome: ctx.dshHome,
+      agentsHome: ctx.agentsHome,
+      dek,
+      env: ctx.env,
+      sessionId: route.sessionId,
+      force: flags.force === true || flags.force === 'true',
+    })
+    emit(ctx, {
+      text: bi(
+        `已先加密留底 ${result.snapshotId}，再处理会话 ${result.sessionId}（${result.action}）。撤销：undohaven guard undo 400`,
+        `Encrypted snapshot ${result.snapshotId} was taken before repairing session ${result.sessionId} (${result.action}). Undo: undohaven guard undo 400`,
+      ),
+      route: 'poison',
+      ...result,
+    })
+    return 0
+  }
+  const dek = tier === 'pro' ? await ensureDek(ctx) : null
+  const result = await repairBrokenSessions({
+    tier,
+    dek,
+    dshHome: ctx.dshHome,
+    agentsHome: ctx.agentsHome,
+    dataDir: ctx.dataDir,
+    env: ctx.env,
+    sessionId: route.sessionId,
+  })
+  const text = result.repaired
+    ? bi(
+      `已先加密留底 ${result.snapshotId}，再修好 ${result.files.length} 份会话。宿主 restore 已通过。原文件留在 .corrupt。撤销：undohaven guard undo sessions。`,
+      `Encrypted snapshot ${result.snapshotId} was taken before repairing ${result.files.length} session(s). The host restore accepted them. Originals are kept as .corrupt. Undo: undohaven guard undo sessions.`,
+    )
+    : result.rolledBack
+      ? bi(
+        `宿主会话恢复没有通过（${result.verifyError || result.code}）。已退回加密快照 ${result.snapshotId}。`,
+        `The host session restore did not accept the repair (${result.verifyError || result.code}). Rolled back to encrypted snapshot ${result.snapshotId}.`,
+      )
+      : bi('没有可以自动修的会话。', 'No session can be repaired automatically.')
+  emit(ctx, { text, route: 'sessions', ...result, tier })
+  return result.repaired ? 0 : (result.rolledBack ? 1 : 0)
+}
+
+async function cmdGuardUndo(ctx, positionals, tier) {
+  const times = await undoJournalTimes(ctx.dataDir)
+  const kind = routeGuardUndo({ positionals, ...times })
+  if (!kind) {
+    throw new HouhuiError(
+      'nothing_to_undo',
+      '没有可撤销的会话修复。重复 400 用 undohaven guard undo 400。v4 急救用 undohaven guard undo sessions。',
+      'There is no session repair to undo. Repeated 400s use undohaven guard undo 400. v4 first aid uses undohaven guard undo sessions.',
+    )
+  }
+  if (kind === 'poison') {
+    const dek = await ensureDek(ctx)
+    const result = await undoSessionRepair({
+      dataDir: ctx.dataDir,
+      dshHome: ctx.dshHome,
+      agentsHome: ctx.agentsHome,
+      dek,
+      env: ctx.env,
+    })
+    emit(ctx, {
+      text: bi(`已用修复前的快照 ${result.snapshotId} 把会话 ${result.sessionId} 放回去。`, `Put session ${result.sessionId} back from the pre-repair snapshot ${result.snapshotId}.`),
+      route: 'poison',
+      ...result,
+    })
+    return 0
+  }
+  const dek = tier === 'pro' ? await ensureDek(ctx) : null
+  const result = await undoBrokenSessionRepair({
+    tier,
+    dek,
+    dshHome: ctx.dshHome,
+    agentsHome: ctx.agentsHome,
+    dataDir: ctx.dataDir,
+    env: ctx.env,
+  })
+  emit(ctx, { text: bi(result.zh, result.en), route: 'sessions', ...result })
   return 0
 }
 
@@ -769,6 +1074,18 @@ async function cmdGuard(ctx, flags, positionals) {
     emit(ctx, { text: lines.join('\n') || bi('还没有这个插件的回滚点。', 'No rollback points for this plugin yet.'), history })
     return 0
   }
+  if (action === 'sessions') return cmdSessionExam(ctx, flags, 'guard')
+  if (action === 'preflight') {
+    const dir = positionals[1]
+    if (!dir) throw new HouhuiError('need_plugin', '用法：undohaven guard preflight <插件目录>', 'Usage: undohaven guard preflight <plugin-dir>')
+    const result = await preflightPlugin(dir)
+    emit(ctx, { text: bi(result.zh, result.en), ...result })
+    if (result.block) return 1
+    if (result.incomplete) return 2
+    return 0
+  }
+  if (action === 'repair') return cmdGuardRepair(ctx, flags, positionals, tier)
+  if (action === 'undo') return cmdGuardUndo(ctx, positionals, tier)
   if (action === 'rollback') {
     const name = positionals[1]
     if (!name) throw new HouhuiError('need_plugin', '用法：undohaven guard rollback <plugin> [--to <snapshot|version>]', 'Usage: undohaven guard rollback <plugin> [--to <snapshot|version>]')
@@ -800,54 +1117,10 @@ async function cmdGuard(ctx, flags, positionals) {
     const report = await noteSessionFault(ctx.dataDir, { sessionId, error })
     emit(ctx, {
       text: report.poisoned
-        ? bi(`同一个位置已经连续 ${report.count} 次 400。可以 undohaven guard repair --session ${sessionId}`, `The same spot has returned 400, ${report.count} times in a row. You can run undohaven guard repair --session ${sessionId}`)
+        ? bi(`同一个位置已经连续 ${report.count} 次 400。可以 undohaven guard repair 400 --session ${sessionId}`, `The same spot has returned 400, ${report.count} times in a row. You can run undohaven guard repair 400 --session ${sessionId}`)
         : bi('已记下这次 400。同一个位置再出现一次，就可以修复。', 'Noted this 400. One more at the same spot and it can be repaired.'),
       ...report,
       sample: undefined,
-    })
-    return 0
-  }
-  if (action === 'repair') {
-    const sessionId = flags.session || positionals[1]
-    if (!sessionId) throw new HouhuiError('need_session', '用法：undohaven guard repair --session <id> --error <400 原文>', 'Usage: undohaven guard repair --session <id> --error <400 text>')
-    const errors = flags.error ? (Array.isArray(flags.error) ? flags.error : [flags.error]) : []
-    for (const error of errors) {
-      if (typeof error !== 'string') continue
-      await noteSessionFault(ctx.dataDir, { sessionId, error })
-    }
-    let dek = null
-    if (tier === 'pro') dek = (await loadDek(ctx.dataDir)).dek
-    const result = await repairSession({
-      tier,
-      dataDir: ctx.dataDir,
-      dshHome: ctx.dshHome,
-      agentsHome: ctx.agentsHome,
-      dek,
-      env: ctx.env,
-      sessionId,
-      force: flags.force === true || flags.force === 'true',
-    })
-    emit(ctx, {
-      text: bi(
-        `已先加密留底 ${result.snapshotId}，再处理会话 ${result.sessionId}（${result.action}）。撤销：undohaven guard undo`,
-        `Encrypted snapshot ${result.snapshotId} was taken before repairing session ${result.sessionId} (${result.action}). Undo: undohaven guard undo`,
-      ),
-      ...result,
-    })
-    return 0
-  }
-  if (action === 'undo') {
-    const dek = await ensureDek(ctx)
-    const result = await undoSessionRepair({
-      dataDir: ctx.dataDir,
-      dshHome: ctx.dshHome,
-      agentsHome: ctx.agentsHome,
-      dek,
-      env: ctx.env,
-    })
-    emit(ctx, {
-      text: bi(`已用修复前的快照 ${result.snapshotId} 把会话 ${result.sessionId} 放回去。`, `Put session ${result.sessionId} back from the pre-repair snapshot ${result.snapshotId}.`),
-      ...result,
     })
     return 0
   }
@@ -925,6 +1198,7 @@ async function cmdGuard(ctx, flags, positionals) {
   const lines = [
     `tier ${result.tier}`,
     ...result.blocked.map((item) => `blocked ${item.name}@${item.version} ${item.advisory.url}`),
+    ...(result.sessionRisk || []).map((item) => `session-risk ${item.name}@${item.version}: may break new sessions (${item.pattern})`),
     ...result.changes.map((item) => formatGuardChange(item)),
     ROLLBACK_LIMIT,
   ]
@@ -953,6 +1227,39 @@ async function cmdTrial(ctx) {
   return 0
 }
 
+async function cmdDrop(ctx, flags, positionals) {
+  const file = positionals[0]
+  if (!file || file === true) throw new HouhuiError('need_file', '用法：undohaven drop <文件>', 'Usage: undohaven drop <file>')
+  const result = await dropFile(file, {
+    apiBase: ctx.apiBase || undefined,
+    expiryHours: flags.hours,
+    env: ctx.env,
+    headers: ctx.env.UNDOHAVEN_DROP_IP ? { 'cf-connecting-ip': ctx.env.UNDOHAVEN_DROP_IP } : undefined,
+  })
+  if (ctx.json) console.log(JSON.stringify({ ok: true, ...result }))
+  else {
+    console.log(result.url)
+    console.error(bi(DROP_HINT.zh, DROP_HINT.en))
+  }
+  return 0
+}
+
+async function cmdTake(ctx, flags, positionals) {
+  const link = positionals[0]
+  if (!link || link === true) throw new HouhuiError('need_link', '用法：undohaven take <链接>', 'Usage: undohaven take <url>')
+  const result = await takeDrop(link, {
+    apiBase: ctx.apiBase || undefined,
+    output: flags.output && flags.output !== true ? flags.output : undefined,
+    force: flags.force === true,
+  })
+  emit(ctx, {
+    text: bi(`已写入 ${result.path}（${result.bytes} 字节）`, `Wrote ${result.path} (${result.bytes} bytes)`),
+    ok: true,
+    ...result,
+  })
+  return 0
+}
+
 function help() {
   return [
     'UndoHaven / 后悔药',
@@ -960,7 +1267,7 @@ function help() {
     '默认只在本机做加密快照，不需要登录。 / Default is an encrypted local snapshot. No login.',
     '',
     'undohaven init',
-    'undohaven doctor',
+    'undohaven doctor [repair|undo] [--runtime file] [--app-root dir] [--release version] [--no-install]',
     'undohaven snapshot [--include-credentials] [--tag name]',
     'undohaven list',
     'undohaven restore --to <id> [--scope sessions|storages|config|tasks|session|all] [--session <id>] [--local <file>]',
@@ -971,13 +1278,18 @@ function help() {
     'undohaven storage show | reset | set dir <path> | set s3 --endpoint --bucket --access-key-id',
     'undohaven s3 keys create|list|revoke',
     'undohaven plugins snapshot|restore|diff',
-    'undohaven rescue [list] | undohaven rescue --to <id>',
+    'undohaven rescue [scan|sessions|disable|undo|list] | undohaven rescue --to <id>',
     'undohaven guard scan|diff|history <plugin>|rollback <plugin> [--to <snapshot|version>]|block [name@version]',
+    'undohaven guard sessions [--session <id>]',
+    'undohaven guard preflight <plugin-dir>',
+    'undohaven guard repair [--session <id>]',
+    'undohaven guard repair 400 --session <id> [--error <400 text>] [--force]',
     'undohaven guard fault --session <id> --error <400 text>',
-    'undohaven guard repair --session <id> [--error <400 text>] [--force]',
-    'undohaven guard undo',
+    'undohaven guard undo [400|sessions]',
     'undohaven guard config',
     'undohaven guard config-restore --profile <name> [--item <id>] [--from bak|<snapshot>]',
+    'undohaven drop <file> [--hours 1|6|24|48]',
+    'undohaven take <url> [--output path]',
     'undohaven migrate-machine --to <id>',
     'undohaven upgrade <version>',
     'undohaven export --local <file>',
@@ -997,7 +1309,7 @@ export async function main(argv = process.argv) {
     if (command === 'funnel') return await cmdFunnel(ctx, positionals)
     await reportAnonymousEvent(ctx.dataDir, 'install', null, ctx.env).catch(() => {})
     if (command === 'init') return await cmdInit(ctx)
-    if (command === 'doctor') return await cmdDoctor(ctx)
+    if (command === 'doctor') return await cmdDoctor(ctx, flags, positionals)
     if (command === 'snapshot') return await cmdSnapshot(ctx, flags)
     if (command === 'list') return await cmdList(ctx, flags)
     if (command === 'restore') return await cmdRestore(ctx, flags)
@@ -1012,6 +1324,8 @@ export async function main(argv = process.argv) {
     if (command === 'rescue') return await cmdRescue(ctx, flags, positionals)
     if (command === 'guard') return await cmdGuard(ctx, flags, positionals)
     if (command === 'trial') return await cmdTrial(ctx)
+    if (command === 'drop') return await cmdDrop(ctx, flags, positionals)
+    if (command === 'take') return await cmdTake(ctx, flags, positionals)
     if (command === 'startup') {
       const { cloud } = await cloudFor(ctx)
       const result = await onRuntimeStart({

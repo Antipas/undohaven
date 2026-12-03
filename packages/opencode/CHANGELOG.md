@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.1.1
+## Unreleased
 
-Depends on undohaven-core 0.1.16. No OpenCode snapshot behavior change in this release.
+Tools `undohaven_drop` and `undohaven_take`. A tool call that would upload a sensitive path to a public temp host is refused. No version bump in this change.
 
 ## 0.1.0
 

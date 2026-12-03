@@ -5,6 +5,116 @@ import { HouhuiError } from './errors.js'
 import { applyDisabledFlags } from './plugins.js'
 import { escapesTree } from './scan.js'
 
+const PRE_STEP = /pre-step/
+const SURFACE_APPEND = /append\s*\(\s*(['"`])(user\/message|assistant\/message|developer\/message|tool\/result)\1/
+const SOURCE_EXT = /\.(?:[cm]?js|jsx|ts|tsx|mjs)$/i
+const RISK_FILES = 200
+const RISK_BYTES = 256 * 1024
+
+/**
+ * Smallest check for a plugin that appends a surface message from agent/pre-step.
+ * That write lands before the protected system head on a new session.
+ * `system/message` is not the pattern. A hit is a warning on scan and a block
+ * on `guard preflight`, which is the before-install intercept.
+ */
+export function sessionBreakHits(source, file = 'plugin') {
+  const text = String(source || '')
+  if (!PRE_STEP.test(text) || !SURFACE_APPEND.test(text)) return []
+  const lines = text.split('\n')
+  const hits = []
+  const seen = new Set()
+  const add = (line) => {
+    const key = String(line)
+    if (seen.has(key)) return
+    seen.add(key)
+    hits.push({ file, line, pattern: 'pre-step-surface-append' })
+  }
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!PRE_STEP.test(lines[i])) continue
+    const from = Math.max(0, i - 80)
+    const to = Math.min(lines.length, i + 81)
+    const at = lines.slice(from, to).findIndex((line) => SURFACE_APPEND.test(line))
+    if (at >= 0) add(from + at + 1)
+    const named = /pre-step['"`]?\s*,\s*([A-Za-z_$][\w$]*)/.exec(lines[i])
+    if (!named) continue
+    const start = lines.findIndex((line) => new RegExp(`(?:function\\s+${named[1]}\\b|\\b${named[1]}\\s*=\\s*(?:async\\s*)?(?:function|\\())`).test(line))
+    if (start < 0) continue
+    const body = lines.slice(start, start + 120)
+    const bodyAt = body.findIndex((line) => SURFACE_APPEND.test(line))
+    if (bodyAt >= 0) add(start + bodyAt + 1)
+  }
+  return hits
+}
+
+async function collectSessionBreakHits(dir) {
+  const hits = []
+  let seen = 0
+  let incomplete = false
+  async function walk(current) {
+    if (incomplete || hits.length) return
+    let entries = []
+    try {
+      entries = await readdir(current, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (hits.length) return
+      if (entry.name === 'node_modules' || entry.name === '.git') continue
+      if (entry.isSymbolicLink()) continue
+      const abs = join(current, entry.name)
+      if (entry.isDirectory()) {
+        if (await escapesTree(current, abs)) continue
+        await walk(abs)
+        continue
+      }
+      if (!entry.isFile() || !SOURCE_EXT.test(entry.name)) continue
+      seen += 1
+      if (seen > RISK_FILES) {
+        incomplete = true
+        return
+      }
+      let buf
+      try {
+        buf = await readFile(abs)
+      } catch {
+        continue
+      }
+      if (buf.length > RISK_BYTES) {
+        incomplete = true
+        continue
+      }
+      hits.push(...sessionBreakHits(buf.toString('utf8'), abs))
+    }
+  }
+  await walk(dir)
+  return { hits, incomplete }
+}
+
+export async function preflightPlugin(dir) {
+  if (!dir || typeof dir !== 'string') {
+    throw new HouhuiError('need_plugin', '用法：undohaven guard preflight <插件目录>', 'Usage: undohaven guard preflight <plugin-dir>')
+  }
+  const { hits, incomplete } = await collectSessionBreakHits(dir)
+  const block = hits.length > 0
+  return {
+    block,
+    incomplete: incomplete && !block,
+    pattern: block ? 'pre-step-surface-append' : null,
+    hits: hits.slice(0, 8),
+    zh: block
+      ? '这个插件可能在新会话的第一轮把 surface 写坏。安装已拦截。'
+      : incomplete
+        ? '没有在已读的源码里看到这个写法，但包没有读完，不能当成安全。'
+        : '没有看到会弄坏新会话的 pre-step surface 写入。',
+    en: block
+      ? 'This plugin may break a new session on the first turn by appending a surface event from agent/pre-step. Install is blocked.'
+      : incomplete
+        ? 'The checked files did not show that pattern, but the package was not read completely, so this is not a clean bill.'
+        : 'No session-breaking pre-step surface append was found.',
+  }
+}
+
 export const GUARD_SEED = [
   {
     name: 'dsh-plugin-blender-3d',
@@ -212,6 +322,7 @@ export async function scanGuard(opts) {
   const auditOf = opts.audit || defaultAudit
   const changes = []
   const blocked = []
+  const sessionRisk = []
   const next = { scannedAt: new Date().toISOString(), tier, plugins: {} }
   for (const plugin of plugins) {
     const hash = plugin.dir ? await hashDirectory(plugin.dir) : null
@@ -236,6 +347,18 @@ export async function scanGuard(opts) {
     if (hit) {
       blocked.push({ name: plugin.name, version: plugin.version, profile: plugin.profile, advisory: hit })
       if (opts.disable !== false) await disableBlocked(opts.dshHome, plugin)
+    }
+    let risk = null
+    if (plugin.dir) {
+      try {
+        const checked = await collectSessionBreakHits(plugin.dir)
+        if (checked.hits.length) risk = 'pre-step-surface-append'
+      } catch {
+        risk = null
+      }
+    }
+    if (risk) {
+      sessionRisk.push({ name: plugin.name, version: plugin.version, profile: plugin.profile, pattern: risk })
     }
     const history = Array.isArray(before?.history) ? before.history.slice() : []
     if (snapshotId && !history.some((item) => item.snapshotId === snapshotId)) {
@@ -270,10 +393,11 @@ export async function scanGuard(opts) {
       snapshotId,
       pinnedId: pinnedId || before?.pinnedId || null,
       history,
+      sessionRisk: risk,
     }
   }
   await writeJson(baselinePath(opts.dataDir), next)
-  return { tier, changes, blocked, baseline: next, blocklist }
+  return { tier, changes, blocked, sessionRisk, baseline: next, blocklist }
 }
 
 export async function listPluginHistory(dataDir, name) {

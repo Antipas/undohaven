@@ -20,6 +20,8 @@ import {
   watchStorages,
   watchProfiles,
   rememberProfileWipe,
+  dropFile,
+  takeDrop,
 } from 'undohaven-core'
 import { publicKeyFields, establishKeys, unlockPassphrase } from 'undohaven-core'
 import { CloudClient } from 'undohaven-core'
@@ -159,7 +161,7 @@ export function createRuntime(ctx, config = {}, hooks = {}) {
       runtime.timer.unref?.()
     },
     async shutdown() {
-      runtime.watch?.stop()
+      await runtime.watch?.stop()
       runtime.profileWatch?.stop()
       if (runtime.timer) clearInterval(runtime.timer)
       if (!read(config.snapshotOnDispose, true)) return
@@ -371,4 +373,5 @@ export function apply(ctx, config) {
   }
 }
 
+export { dropFile, takeDrop }
 export default { name, inject, Config, apply }

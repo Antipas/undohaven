@@ -1,8 +1,12 @@
 # Changelog
 
-## 0.1.15
+## Unreleased
 
-`undohaven guard repair` cleans a session that repeats the same 400, after an encrypted snapshot. `undohaven guard undo` puts that session back. `undohaven guard config` reports a profile the startup recovery button moved aside, and `config-restore` puts entries back. Depends on undohaven-core 0.1.16.
+`undohaven doctor` reports a read-only startup checkup, including shadowed official packages and a 0.2.3-alpha.3 hint. `undohaven doctor repair` and `undohaven doctor undo` are the Pro repair. `undohaven rescue` scans from outside the host; `rescue disable` and `rescue undo` are the Pro row disable. `undohaven drop` and `undohaven take`.
+
+`undohaven rescue sessions` and `undohaven guard sessions` are the read-only bad-session exam. `undohaven guard preflight <plugin-dir>` blocks a plugin that would append a surface message from `agent/pre-step`. `undohaven guard repair` and `undohaven guard undo` are the v4 Pro repair: snapshot first, keep the original, then the host session restore, or roll back.
+
+`undohaven guard repair 400` (also `--error` or `--force`) cleans a session that repeats the same 400, after an encrypted snapshot. `undohaven guard undo 400` puts that session back from `repair-undo.json`. With no subcommand, `undohaven guard undo` uses whichever journal is newer. `undohaven guard config` reports a profile the startup recovery button moved aside, and `config-restore` puts entries back. No version bump in this change.
 
 ## 0.1.14
 
