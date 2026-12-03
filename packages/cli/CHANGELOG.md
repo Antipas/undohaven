@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-`undohaven doctor` reports a read-only startup checkup, including shadowed official packages and a 0.2.3-alpha.3 hint. `undohaven doctor repair` and `undohaven doctor undo` are the Pro repair. `undohaven rescue` scans from outside the host; `rescue disable` and `rescue undo` are the Pro row disable. `undohaven drop` and `undohaven take`. No version bump in this change.
+`undohaven doctor` reports a read-only startup checkup, including shadowed official packages and a 0.2.3-alpha.3 hint. `undohaven doctor repair` and `undohaven doctor undo` are the Pro repair. `undohaven rescue` scans from outside the host; `rescue disable` and `rescue undo` are the Pro row disable. `undohaven drop` and `undohaven take`.
+
+`undohaven rescue sessions` and `undohaven guard sessions` are the read-only bad-session exam. `undohaven guard preflight <plugin-dir>` blocks a plugin that would append a surface message from `agent/pre-step`. `undohaven guard repair` and `undohaven guard undo` are the Pro repair: snapshot first, keep the original, then the host session restore, or roll back. No version bump in this change.
 
 ## 0.1.14
 

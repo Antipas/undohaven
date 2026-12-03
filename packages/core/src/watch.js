@@ -117,7 +117,10 @@ export function watchStorages(opts) {
   let closed = false
   let timer = null
   let watcher = null
-  const tick = () => captureStorageChanges(opts).catch(() => {})
+  const tick = () => {
+    if (closed) return null
+    return captureStorageChanges(opts).catch(() => {})
+  }
   const loop = () => {
     if (closed) return
     tick()
@@ -135,6 +138,7 @@ export function watchStorages(opts) {
       closed = true
       if (timer) clearTimeout(timer)
       watcher?.close()
+      return tails.get(opts.dataDir) || Promise.resolve()
     },
   }
 }

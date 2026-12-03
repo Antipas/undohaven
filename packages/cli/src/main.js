@@ -43,7 +43,11 @@ import {
   listPluginHistory,
   matchBlock,
   loadBlocklist,
+  preflightPlugin,
   ROLLBACK_LIMIT,
+  inspectSessionHome,
+  repairBrokenSessions,
+  undoBrokenSessionRepair,
   rotatePassphrase,
   saveConfig,
   collectPluginState,
@@ -817,6 +821,7 @@ async function cmdRescue(ctx, flags, positionals) {
     emit(ctx, { text: lines.join('\n') || bi('还没有快照。dsh 没启动也可以先拍一份。', 'No snapshots yet. You can take one even when dsh is not running.'), snapshots: rows })
     return 0
   }
+  if (action === 'sessions') return cmdSessionExam(ctx, flags, 'rescue')
   if (action === 'scan') return cmdRescueScan(ctx, flags)
   if (action === 'disable') return cmdRescueDisable(ctx, flags)
   if (action === 'undo') return cmdDoctorUndo(ctx)
@@ -886,6 +891,34 @@ async function cmdRescueDisable(ctx, flags) {
   return result.repaired && result.errors > 0 ? 1 : 0
 }
 
+function formatSessionFinding(item) {
+  const cause = item.plugin ? `cause ${item.sourceKind || 'plugin'} plugin ${item.plugin}` : (item.sourceKind ? `source ${item.sourceKind}` : '')
+  return `${item.sessionId}  ${item.code}  seq ${item.seq ?? '-'}  ${item.type || '-'}  ${cause}`.trim()
+}
+
+async function cmdSessionExam(ctx, flags, from) {
+  const report = await inspectSessionHome(ctx.dshHome, {
+    env: ctx.env,
+    sessionId: typeof flags.session === 'string' ? flags.session : undefined,
+  })
+  const lines = [
+    bi(
+      `会话体检 ${ctx.dshHome}（只读）。${report.affected} / ${report.sessions} 份 v4 会话有问题。`,
+      `Session exam ${ctx.dshHome} (read-only). ${report.affected} of ${report.sessions} v4 sessions have a problem.`,
+    ),
+    ...report.byPlugin.map((item) => `plugin ${item.plugin}  ${item.sourceKind}  sessions ${item.sessions.length}`),
+    ...report.findings.map((item) => formatSessionFinding(item)),
+  ]
+  if (from === 'rescue') {
+    lines.push(bi(
+      '这是只读体检。Pro 修复：undohaven guard repair。安装前拦截：undohaven guard preflight <插件目录>。',
+      'This exam is read-only. Pro repair: undohaven guard repair. Before install: undohaven guard preflight <plugin-dir>.',
+    ))
+  }
+  emit(ctx, { text: lines.filter(Boolean).join('\n'), ...report })
+  return report.affected ? 1 : 0
+}
+
 async function cmdGuard(ctx, flags, positionals) {
   const action = positionals[0] || 'scan'
   const { tier, apiBase } = await guardTier(ctx)
@@ -914,6 +947,56 @@ async function cmdGuard(ctx, flags, positionals) {
     const history = await listPluginHistory(ctx.dataDir, name)
     const lines = history.map((item) => `${item.at}  ${item.snapshotId}  ${item.spec}`)
     emit(ctx, { text: lines.join('\n') || bi('还没有这个插件的回滚点。', 'No rollback points for this plugin yet.'), history })
+    return 0
+  }
+  if (action === 'sessions') return cmdSessionExam(ctx, flags, 'guard')
+  if (action === 'preflight') {
+    const dir = positionals[1]
+    if (!dir) throw new HouhuiError('need_plugin', '用法：undohaven guard preflight <插件目录>', 'Usage: undohaven guard preflight <plugin-dir>')
+    const result = await preflightPlugin(dir)
+    emit(ctx, { text: bi(result.zh, result.en), ...result })
+    if (result.block) return 1
+    if (result.incomplete) return 2
+    return 0
+  }
+  if (action === 'repair') {
+    const { tier } = await guardTier(ctx)
+    const dek = tier === 'pro' ? await ensureDek(ctx) : null
+    const result = await repairBrokenSessions({
+      tier,
+      dek,
+      dshHome: ctx.dshHome,
+      agentsHome: ctx.agentsHome,
+      dataDir: ctx.dataDir,
+      env: ctx.env,
+      sessionId: typeof flags.session === 'string' ? flags.session : undefined,
+    })
+    const text = result.repaired
+      ? bi(
+        `已先加密留底 ${result.snapshotId}，再修好 ${result.files.length} 份会话。宿主 restore 已通过。原文件留在 .corrupt。撤销：undohaven guard undo。`,
+        `Encrypted snapshot ${result.snapshotId} was taken before repairing ${result.files.length} session(s). The host restore accepted them. Originals are kept as .corrupt. Undo: undohaven guard undo.`,
+      )
+      : result.rolledBack
+        ? bi(
+          `宿主会话恢复没有通过（${result.verifyError || result.code}）。已退回加密快照 ${result.snapshotId}。`,
+          `The host session restore did not accept the repair (${result.verifyError || result.code}). Rolled back to encrypted snapshot ${result.snapshotId}.`,
+        )
+        : bi('没有可以自动修的会话。', 'No session can be repaired automatically.')
+    emit(ctx, { text, ...result, tier })
+    return result.repaired ? 0 : (result.rolledBack ? 1 : 0)
+  }
+  if (action === 'undo') {
+    const { tier } = await guardTier(ctx)
+    const dek = tier === 'pro' ? await ensureDek(ctx) : null
+    const result = await undoBrokenSessionRepair({
+      tier,
+      dek,
+      dshHome: ctx.dshHome,
+      agentsHome: ctx.agentsHome,
+      dataDir: ctx.dataDir,
+      env: ctx.env,
+    })
+    emit(ctx, { text: bi(result.zh, result.en), ...result })
     return 0
   }
   if (action === 'rollback') {
@@ -970,6 +1053,7 @@ async function cmdGuard(ctx, flags, positionals) {
   const lines = [
     `tier ${result.tier}`,
     ...result.blocked.map((item) => `blocked ${item.name}@${item.version} ${item.advisory.url}`),
+    ...(result.sessionRisk || []).map((item) => `session-risk ${item.name}@${item.version}: may break new sessions (${item.pattern})`),
     ...result.changes.map((item) => formatGuardChange(item)),
     ROLLBACK_LIMIT,
   ]
@@ -1049,8 +1133,12 @@ function help() {
     'undohaven storage show | reset | set dir <path> | set s3 --endpoint --bucket --access-key-id',
     'undohaven s3 keys create|list|revoke',
     'undohaven plugins snapshot|restore|diff',
-    'undohaven rescue [scan|disable|undo|list] | undohaven rescue --to <id>',
+    'undohaven rescue [scan|sessions|disable|undo|list] | undohaven rescue --to <id>',
     'undohaven guard scan|diff|history <plugin>|rollback <plugin> [--to <snapshot|version>]|block [name@version]',
+    'undohaven guard sessions [--session <id>]',
+    'undohaven guard preflight <plugin-dir>',
+    'undohaven guard repair [--session <id>]',
+    'undohaven guard undo',
     'undohaven drop <file> [--hours 1|6|24|48]',
     'undohaven take <url> [--output path]',
     'undohaven migrate-machine --to <id>',

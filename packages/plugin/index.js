@@ -151,7 +151,7 @@ export function createRuntime(ctx, config = {}, hooks = {}) {
       runtime.timer.unref?.()
     },
     async shutdown() {
-      runtime.watch?.stop()
+      await runtime.watch?.stop()
       if (runtime.timer) clearInterval(runtime.timer)
       if (!read(config.snapshotOnDispose, true)) return
       try {

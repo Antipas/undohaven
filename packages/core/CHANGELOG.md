@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-`startupCheckup`, `repairStartup`, and `undoStartupRepair` add the external startup checkup behind `undohaven doctor`. The checkup also reports official `@deepseek-ai/dsh-*` packages that shadow the host, names the bundle that installed them, and keeps a static 0.2.3-alpha.3 hint. `rescueScan` and `rescueDisable` name required plugins from the startup log and disable the suspect row without starting the host. Encrypted temporary drops: `dropFile` / `takeDrop`, fragment key, and `inspectPublicUpload`. No version bump in this change.
+`startupCheckup`, `repairStartup`, and `undoStartupRepair` add the external startup checkup behind `undohaven doctor`. The checkup also reports official `@deepseek-ai/dsh-*` packages that shadow the host, names the bundle that installed them, and keeps a static 0.2.3-alpha.3 hint. `rescueScan` and `rescueDisable` name required plugins from the startup log and disable the suspect row without starting the host. Encrypted temporary drops: `dropFile` / `takeDrop`, fragment key, and `inspectPublicUpload`.
+
+Bad-session first aid stays inside Pro / Guard. `inspectSessionHome` reads v4 session logs and names the plugin when a broken record's `source.kind` is `plugin:<id>`. `preflightPlugin` blocks a package that appends a surface message from `agent/pre-step`. `repairBrokenSessions` fixes a surface event that ran ahead of the protected system head, and a `turn/end` whose `reason` is null. It encrypts a snapshot and renames the original to `.corrupt-<time>` before writing. The host `restoreReleasedV4Artifact` has to accept the file; otherwise the snapshot is written back. `undoBrokenSessionRepair` uses that same snapshot. `watchStorages().stop()` waits until an in-flight storage capture finishes, so a following delete does not race that write. No version bump in this change.
 
 ## 0.1.15
 
