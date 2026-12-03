@@ -59,3 +59,9 @@ Pro `undohaven rescue disable` encrypts a snapshot of the profile first, then se
 `undohaven rescue --to SNAPSHOT_ID` is the older profile rollback: it writes that snapshot's `package.json`, `pnpm-lock.yaml`, and `cordis.patch.yml` back. `undohaven rescue list` lists snapshots. Both of those still run when dsh is not running.
 
 A disable does not remove a hoisted package from disk. If the host still resolves that copy, roll back with `--to`, or run `undohaven doctor repair` when a `dsh` binary is available to remove the bundle.
+
+## A plugin wrote the session so it will not open
+
+`undohaven rescue sessions` and `undohaven guard sessions` are read-only. They do not start the host. A broken record that says `source.kind` is `plugin:<id>` is attributed to that plugin, and to the installed package when the id matches one.
+
+Pro repair is `undohaven guard repair`, then `undohaven guard undo` if you want the snapshot back. Before a plugin is installed, `undohaven guard preflight <plugin-dir>` blocks the `agent/pre-step` surface-append pattern. This is part of UndoHaven Pro / Guard, not a separate product and not a separate price.

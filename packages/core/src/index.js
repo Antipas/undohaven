@@ -114,9 +114,19 @@ export {
   declaredFromManifest,
   listPluginHistory,
   notePluginPoints,
+  preflightPlugin,
   rollbackGuard,
   scanGuard,
+  sessionBreakHits,
 } from './guard.js'
+export {
+  examEvents,
+  inspectSessionHome,
+  locateOfficialSessionRestore,
+  pluginCause,
+  repairBrokenSessions,
+  undoBrokenSessionRepair,
+} from './session-repair.js'
 export {
   applyDisabledFlags,
   collectPluginState,
