@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Source review against dsh 0.2.3-alpha.3. No plugin code change: this package does not use tool executors or slot DOM selectors. A live alpha.3 run is still required for the settings tab. Re-exports `dropFile` and `takeDrop`. No version bump in this change.
+Source review against dsh 0.2.3-alpha.3. No plugin code change for tool executors or slot DOM selectors. A live alpha.3 run is still required for the settings tab. Re-exports `dropFile` and `takeDrop`. `POST /api/undohaven/guard/update` waits until no turn is open and records any turn still running before an update that restarts dsh. The next boot prompts to continue those turns, and the settings tab shows that prompt. No version bump in this change.
 
 ## 0.1.12
 

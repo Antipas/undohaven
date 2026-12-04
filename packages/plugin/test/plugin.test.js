@@ -153,3 +153,66 @@ test('client bundle registers a settings tab', async () => {
   assert.match(code, /Restore only scheduled tasks/)
   assert.match(code, /Restore this session/)
 })
+
+test('guard update route records an open turn and the next boot prompts', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'hhy-guard-update-'))
+  const dsh = join(root, 'dsh')
+  const agents = join(root, 'agents')
+  const data = join(root, 'data')
+  const session = join(dsh, 'sessions', 'ws', 'sess-live', 'session.v4.jsonl')
+  await mkdir(join(session, '..'), { recursive: true })
+  await mkdir(agents, { recursive: true })
+  const secret = 'SECRET_TOKEN_DO_NOT_PRINT'
+  const open = [
+    JSON.stringify({ version: 4, id: 'sess-live', createdAt: 1, delegationDepth: 0 }),
+    JSON.stringify({ seq: 0, type: 'turn/start', data: { turn: 1 } }),
+    JSON.stringify({ seq: 1, type: 'tool/result', data: { text: secret } }),
+  ].join('\n') + '\n'
+  await writeFile(session, open)
+  await establishKeys(data, PASSPHRASE)
+  const sent = []
+  const ctx = {
+    logger: { info() {}, warn() {}, error() {} },
+    connection: fakeConnection(),
+  }
+  const runtime = createRuntime(ctx, { snapshotOnStart: false, snapshotOnDispose: false, intervalHours: 6 }, {
+    dataDir: data,
+    dshHome: dsh,
+    agentsHome: agents,
+    env: {},
+    intervalMs: 10 ** 9,
+    sendResume: async (item) => sent.push(item),
+  })
+  await runtime.boot()
+  const unmount = mount(ctx.connection, runtime)
+  const token = (await readFile(join(data, 'route-token'), 'utf8')).trim()
+  const local = (url, init = {}) => new Request(url, {
+    ...init,
+    headers: { origin: 'http://127.0.0.1', [TOKEN_HEADER]: token, ...(init.headers || {}) },
+  })
+  const update = await ctx.connection.routes.find((route) => route.path === '/api/undohaven/guard/update').fetch(local('http://127.0.0.1/api/undohaven/guard/update', {
+    method: 'POST',
+    body: JSON.stringify({ waitMs: 0 }),
+  }))
+  const body = await update.json()
+  assert.equal(update.status, 200)
+  assert.equal(body.idle, false)
+  assert.equal(body.turns.length, 1)
+  assert.equal(body.turns[0].sessionId, 'sess-live')
+  await writeFile(session, [
+    JSON.stringify({ version: 4, id: 'sess-live', createdAt: 1, delegationDepth: 0 }),
+    JSON.stringify({ seq: 0, type: 'turn/start', data: { turn: 1 } }),
+    JSON.stringify({ seq: 1, type: 'turn/end', data: { turn: 1, reason: { kind: 'interrupted' } } }),
+  ].join('\n') + '\n')
+  await runtime.boot()
+  assert.equal(sent.length, 1)
+  assert.match(sent[0].prompt, /still running/)
+  assert.equal(JSON.stringify(sent).includes(secret), false)
+  const status = await ctx.connection.routes.find((route) => route.path === '/api/undohaven/status').fetch(local('http://127.0.0.1/api/undohaven/status'))
+  const statusBody = await status.json()
+  assert.match(statusBody.guardResume.prompts[0].prompt, /still running/)
+  assert.equal(JSON.stringify(statusBody).includes(secret), false)
+  unmount()
+  await runtime.shutdown()
+  await rm(root, { recursive: true, force: true })
+})

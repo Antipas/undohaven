@@ -16,7 +16,7 @@ dsh plugin --profile web add dsh-undohaven
 
 An agent that would have curled a public temp host can run `undohaven drop <file>` with no login. This package re-exports `dropFile` and `takeDrop` from `undohaven-core`. It does not upload on its own, and it does not add a host literal.
 
-The launcher forwards `add` to pnpm in that profile. Homepage: https://undohaven.com/
+The launcher forwards `add` to pnpm in that profile. Before Guard itself is updated, `POST /api/undohaven/guard/update` waits until the flushed session logs show no open turn and records any turn that is still running. The update restarts dsh. The next boot prompts to continue those turns. `undohaven guard update` and `undohaven guard resume` are the same gate from the CLI. Homepage: https://undohaven.com/
 
 ## Capabilities a trust scan will see
 
