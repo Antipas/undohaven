@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { newDeviceLabel } from 'undohaven-core'
 import {
@@ -41,6 +42,14 @@ import {
   scanGuard,
   rollbackGuard,
   listPluginHistory,
+  noteSessionFault,
+  repairSession,
+  undoSessionRepair,
+  routeGuardRepair,
+  routeGuardUndo,
+  inspectWipedProfiles,
+  listConfigVersions,
+  restoreProfileConfig,
   matchBlock,
   loadBlocklist,
   preflightPlugin,
@@ -919,6 +928,122 @@ async function cmdSessionExam(ctx, flags, from) {
   return report.affected ? 1 : 0
 }
 
+async function undoJournalTimes(dataDir) {
+  let poisonAt = 0
+  try {
+    const body = JSON.parse(await readFile(join(dataDir, 'repair-undo.json'), 'utf8'))
+    if (body?.snapshotId) poisonAt = Date.parse(body.at) || 0
+  } catch {
+    poisonAt = 0
+  }
+  let sessionAt = 0
+  try {
+    const body = JSON.parse(await readFile(join(dataDir, 'session-repair-undo.json'), 'utf8'))
+    const pending = [...(body?.repairs || [])].reverse().find((item) => item && item.undone !== true && item.snapshotId)
+    if (pending) sessionAt = Date.parse(pending.at) || 0
+  } catch {
+    sessionAt = 0
+  }
+  return { poisonAt, sessionAt }
+}
+
+async function cmdGuardRepair(ctx, flags, positionals, tier) {
+  const route = routeGuardRepair({ positionals, flags })
+  if (route.kind === 'poison') {
+    if (!route.sessionId) {
+      throw new HouhuiError('need_session', '用法：undohaven guard repair 400 --session <id> [--error <400 原文>]', 'Usage: undohaven guard repair 400 --session <id> [--error <400 text>]')
+    }
+    const errors = flags.error ? (Array.isArray(flags.error) ? flags.error : [flags.error]) : []
+    for (const error of errors) {
+      if (typeof error !== 'string') continue
+      await noteSessionFault(ctx.dataDir, { sessionId: route.sessionId, error })
+    }
+    let dek = null
+    if (tier === 'pro') dek = (await loadDek(ctx.dataDir)).dek
+    const result = await repairSession({
+      tier,
+      dataDir: ctx.dataDir,
+      dshHome: ctx.dshHome,
+      agentsHome: ctx.agentsHome,
+      dek,
+      env: ctx.env,
+      sessionId: route.sessionId,
+      force: flags.force === true || flags.force === 'true',
+    })
+    emit(ctx, {
+      text: bi(
+        `已先加密留底 ${result.snapshotId}，再处理会话 ${result.sessionId}（${result.action}）。撤销：undohaven guard undo 400`,
+        `Encrypted snapshot ${result.snapshotId} was taken before repairing session ${result.sessionId} (${result.action}). Undo: undohaven guard undo 400`,
+      ),
+      route: 'poison',
+      ...result,
+    })
+    return 0
+  }
+  const dek = tier === 'pro' ? await ensureDek(ctx) : null
+  const result = await repairBrokenSessions({
+    tier,
+    dek,
+    dshHome: ctx.dshHome,
+    agentsHome: ctx.agentsHome,
+    dataDir: ctx.dataDir,
+    env: ctx.env,
+    sessionId: route.sessionId,
+  })
+  const text = result.repaired
+    ? bi(
+      `已先加密留底 ${result.snapshotId}，再修好 ${result.files.length} 份会话。宿主 restore 已通过。原文件留在 .corrupt。撤销：undohaven guard undo sessions。`,
+      `Encrypted snapshot ${result.snapshotId} was taken before repairing ${result.files.length} session(s). The host restore accepted them. Originals are kept as .corrupt. Undo: undohaven guard undo sessions.`,
+    )
+    : result.rolledBack
+      ? bi(
+        `宿主会话恢复没有通过（${result.verifyError || result.code}）。已退回加密快照 ${result.snapshotId}。`,
+        `The host session restore did not accept the repair (${result.verifyError || result.code}). Rolled back to encrypted snapshot ${result.snapshotId}.`,
+      )
+      : bi('没有可以自动修的会话。', 'No session can be repaired automatically.')
+  emit(ctx, { text, route: 'sessions', ...result, tier })
+  return result.repaired ? 0 : (result.rolledBack ? 1 : 0)
+}
+
+async function cmdGuardUndo(ctx, positionals, tier) {
+  const times = await undoJournalTimes(ctx.dataDir)
+  const kind = routeGuardUndo({ positionals, ...times })
+  if (!kind) {
+    throw new HouhuiError(
+      'nothing_to_undo',
+      '没有可撤销的会话修复。重复 400 用 undohaven guard undo 400。v4 急救用 undohaven guard undo sessions。',
+      'There is no session repair to undo. Repeated 400s use undohaven guard undo 400. v4 first aid uses undohaven guard undo sessions.',
+    )
+  }
+  if (kind === 'poison') {
+    const dek = await ensureDek(ctx)
+    const result = await undoSessionRepair({
+      dataDir: ctx.dataDir,
+      dshHome: ctx.dshHome,
+      agentsHome: ctx.agentsHome,
+      dek,
+      env: ctx.env,
+    })
+    emit(ctx, {
+      text: bi(`已用修复前的快照 ${result.snapshotId} 把会话 ${result.sessionId} 放回去。`, `Put session ${result.sessionId} back from the pre-repair snapshot ${result.snapshotId}.`),
+      route: 'poison',
+      ...result,
+    })
+    return 0
+  }
+  const dek = tier === 'pro' ? await ensureDek(ctx) : null
+  const result = await undoBrokenSessionRepair({
+    tier,
+    dek,
+    dshHome: ctx.dshHome,
+    agentsHome: ctx.agentsHome,
+    dataDir: ctx.dataDir,
+    env: ctx.env,
+  })
+  emit(ctx, { text: bi(result.zh, result.en), route: 'sessions', ...result })
+  return 0
+}
+
 async function cmdGuard(ctx, flags, positionals) {
   const action = positionals[0] || 'scan'
   const { tier, apiBase } = await guardTier(ctx)
@@ -959,46 +1084,8 @@ async function cmdGuard(ctx, flags, positionals) {
     if (result.incomplete) return 2
     return 0
   }
-  if (action === 'repair') {
-    const { tier } = await guardTier(ctx)
-    const dek = tier === 'pro' ? await ensureDek(ctx) : null
-    const result = await repairBrokenSessions({
-      tier,
-      dek,
-      dshHome: ctx.dshHome,
-      agentsHome: ctx.agentsHome,
-      dataDir: ctx.dataDir,
-      env: ctx.env,
-      sessionId: typeof flags.session === 'string' ? flags.session : undefined,
-    })
-    const text = result.repaired
-      ? bi(
-        `已先加密留底 ${result.snapshotId}，再修好 ${result.files.length} 份会话。宿主 restore 已通过。原文件留在 .corrupt。撤销：undohaven guard undo。`,
-        `Encrypted snapshot ${result.snapshotId} was taken before repairing ${result.files.length} session(s). The host restore accepted them. Originals are kept as .corrupt. Undo: undohaven guard undo.`,
-      )
-      : result.rolledBack
-        ? bi(
-          `宿主会话恢复没有通过（${result.verifyError || result.code}）。已退回加密快照 ${result.snapshotId}。`,
-          `The host session restore did not accept the repair (${result.verifyError || result.code}). Rolled back to encrypted snapshot ${result.snapshotId}.`,
-        )
-        : bi('没有可以自动修的会话。', 'No session can be repaired automatically.')
-    emit(ctx, { text, ...result, tier })
-    return result.repaired ? 0 : (result.rolledBack ? 1 : 0)
-  }
-  if (action === 'undo') {
-    const { tier } = await guardTier(ctx)
-    const dek = tier === 'pro' ? await ensureDek(ctx) : null
-    const result = await undoBrokenSessionRepair({
-      tier,
-      dek,
-      dshHome: ctx.dshHome,
-      agentsHome: ctx.agentsHome,
-      dataDir: ctx.dataDir,
-      env: ctx.env,
-    })
-    emit(ctx, { text: bi(result.zh, result.en), ...result })
-    return 0
-  }
+  if (action === 'repair') return cmdGuardRepair(ctx, flags, positionals, tier)
+  if (action === 'undo') return cmdGuardUndo(ctx, positionals, tier)
   if (action === 'rollback') {
     const name = positionals[1]
     if (!name) throw new HouhuiError('need_plugin', '用法：undohaven guard rollback <plugin> [--to <snapshot|version>]', 'Usage: undohaven guard rollback <plugin> [--to <snapshot|version>]')
@@ -1017,6 +1104,64 @@ async function cmdGuard(ctx, flags, positionals) {
     })
     emit(ctx, {
       text: bi(`已从 ${result.id} 恢复插件声明和 dsh 配置目录。${result.limitation}`, `Restored the plugin spec and dsh config directory from ${result.id}. ${result.limitation}`),
+      ...result,
+    })
+    return 0
+  }
+  if (action === 'fault') {
+    const sessionId = flags.session || positionals[1]
+    const error = Array.isArray(flags.error) ? flags.error.at(-1) : flags.error
+    if (!sessionId || typeof error !== 'string') {
+      throw new HouhuiError('need_error', '用法：undohaven guard fault --session <id> --error <400 原文>', 'Usage: undohaven guard fault --session <id> --error <400 text>')
+    }
+    const report = await noteSessionFault(ctx.dataDir, { sessionId, error })
+    emit(ctx, {
+      text: report.poisoned
+        ? bi(`同一个位置已经连续 ${report.count} 次 400。可以 undohaven guard repair 400 --session ${sessionId}`, `The same spot has returned 400, ${report.count} times in a row. You can run undohaven guard repair 400 --session ${sessionId}`)
+        : bi('已记下这次 400。同一个位置再出现一次，就可以修复。', 'Noted this 400. One more at the same spot and it can be repaired.'),
+      ...report,
+      sample: undefined,
+    })
+    return 0
+  }
+  if (action === 'config') {
+    const found = await inspectWipedProfiles(ctx.dshHome)
+    const versions = await listConfigVersions(ctx.dataDir)
+    const lines = []
+    if (found.prompt) lines.push(found.prompt.zh, found.prompt.en, found.prompt.command)
+    for (const row of versions) lines.push(`${row.createdAt}  ${row.id}  ${(row.tags || []).join(',')}`)
+    emit(ctx, {
+      text: lines.join('\n') || bi('没有设置版本，也没有被移走的 profile。', 'No config versions, and no profile was moved aside.'),
+      wiped: found.profiles,
+      prompt: found.prompt,
+      versions,
+    })
+    return 0
+  }
+  if (action === 'config-restore') {
+    const profile = flags.profile || positionals[1]
+    if (!profile || profile === true) {
+      throw new HouhuiError('need_profile', '用法：undohaven guard config-restore --profile <name> [--item <id>] [--from bak|<snapshot>]', 'Usage: undohaven guard config-restore --profile <name> [--item <id>] [--from bak|<snapshot>]')
+    }
+    const items = flags.item ? (Array.isArray(flags.item) ? flags.item : [flags.item]).filter((item) => typeof item === 'string') : []
+    let dek = null
+    if (tier === 'pro') dek = (await loadDek(ctx.dataDir)).dek
+    const result = await restoreProfileConfig({
+      tier,
+      dataDir: ctx.dataDir,
+      dshHome: ctx.dshHome,
+      agentsHome: ctx.agentsHome,
+      dek,
+      env: ctx.env,
+      profile,
+      items,
+      from: typeof flags.from === 'string' ? flags.from : null,
+    })
+    emit(ctx, {
+      text: bi(
+        `已从 ${result.from} 还原 ${result.restored.join(', ') || '全部条目'}。还原前的快照是 ${result.snapshotId}。`,
+        `Restored ${result.restored.join(', ') || 'every entry'} from ${result.from}. The snapshot taken first is ${result.snapshotId}.`,
+      ),
       ...result,
     })
     return 0
@@ -1138,7 +1283,11 @@ function help() {
     'undohaven guard sessions [--session <id>]',
     'undohaven guard preflight <plugin-dir>',
     'undohaven guard repair [--session <id>]',
-    'undohaven guard undo',
+    'undohaven guard repair 400 --session <id> [--error <400 text>] [--force]',
+    'undohaven guard fault --session <id> --error <400 text>',
+    'undohaven guard undo [400|sessions]',
+    'undohaven guard config',
+    'undohaven guard config-restore --profile <name> [--item <id>] [--from bak|<snapshot>]',
     'undohaven drop <file> [--hours 1|6|24|48]',
     'undohaven take <url> [--output path]',
     'undohaven migrate-machine --to <id>',

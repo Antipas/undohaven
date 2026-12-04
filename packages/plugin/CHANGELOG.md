@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-Source review against dsh 0.2.3-alpha.3. No plugin code change: this package does not use tool executors or slot DOM selectors. A live alpha.3 run is still required for the settings tab. Re-exports `dropFile` and `takeDrop`. No version bump in this change.
+Source review against dsh 0.2.3-alpha.3. This package does not use tool executors or slot DOM selectors. A live alpha.3 run is still required for the settings tab. Re-exports `dropFile` and `takeDrop`.
+
+Startup notices when `cordis.patch.yml` is an empty template beside a `.bak-*` file and shows that in the settings tab. While dsh is running, each real change to that file is kept as an encrypted version. The tab points at `undohaven guard repair 400` and `undohaven guard undo 400`. No version bump in this change.
 
 ## 0.1.12
 

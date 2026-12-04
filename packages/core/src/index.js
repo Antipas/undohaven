@@ -57,6 +57,7 @@ export {
 export {
   createSnapshot,
   listSnapshots,
+  readSnapshotEntry,
   restoreSnapshot,
   pinSnapshot,
   onRuntimeStart,
@@ -128,6 +129,24 @@ export {
   undoBrokenSessionRepair,
 } from './session-repair.js'
 export {
+  SESSION_FAULTS,
+  decodeSession,
+  encodeSession,
+  faultPlace,
+  findSessionLogs,
+  indexReplay,
+  noteSessionFault,
+  parseProviderError,
+  repairEvents,
+  repairSession,
+  repeatedFault,
+  undoSessionRepair,
+} from './poison-repair.js'
+export {
+  routeGuardRepair,
+  routeGuardUndo,
+} from './guard-route.js'
+export {
   applyDisabledFlags,
   collectPluginState,
   diffPluginState,
@@ -137,3 +156,15 @@ export {
   restorePluginState,
   savePluginState,
 } from './plugins.js'
+export {
+  applyConfigRestore,
+  captureProfileChanges,
+  inspectWipedProfiles,
+  isEmptyPatchTemplate,
+  listConfigVersions,
+  rememberProfileWipe,
+  restoreProfileConfig,
+  splitPatch,
+  watchProfiles,
+  wipePrompt,
+} from './profile-keep.js'
