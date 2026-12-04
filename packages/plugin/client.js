@@ -137,6 +137,11 @@
           )),
           React.createElement('p', null, React.createElement('a', { href: 'https://undohaven.com/pricing?utm_source=plugin' }, 'Pro'), ' · ', React.createElement('a', { href: 'https://undohaven.com/zh/pricing?utm_source=plugin' }, '专业版')),
           status && status.upgrade ? React.createElement('p', null, (status.upgrade.zh || '') + ' / ' + (status.upgrade.en || '') + ' https://undohaven.com/pricing?utm_source=plugin') : null,
+          status && status.profileWipe ? React.createElement('p', null, (status.profileWipe.zh || '') + ' / ' + (status.profileWipe.en || '') + ' ' + (status.profileWipe.command || '')) : null,
+          React.createElement('p', null, bi(
+            '同一个 400 反复出现时，退出 dsh 后运行 undohaven guard repair 400。修完可以 undohaven guard undo 400，一步放回去。',
+            'When the same 400 keeps coming back, quit dsh and run undohaven guard repair 400. undohaven guard undo 400 puts that session back in one step.'
+          )),
           status && status.lastError ? React.createElement('p', null, status.lastError) : null,
           status && status.guardResume && status.guardResume.prompts && status.guardResume.prompts.length
             ? React.createElement('p', null, status.guardResume.prompts.map(function (item) { return item.prompt }).join('\n'))

@@ -63,6 +63,8 @@ When dsh will not start, `undohaven rescue` reads the profile and the startup lo
 
 `npx undohaven doctor` (and `undohaven doctor`) is a startup checkup that does not need dsh to be running. Without Pro it only reports. Pro repair takes an encrypted snapshot of the profile first; `undohaven doctor undo` writes that snapshot back. See `docs/doctor.md`.
 
+Pro Guard can also try a session that keeps failing with the same 400. `undohaven guard repair 400 --session <id>` takes an encrypted snapshot of that session first. `undohaven guard undo 400` puts it back from `repair-undo.json`. With no subcommand, `undohaven guard undo` uses whichever repair journal is newer, so the v4 first-aid journal `session-repair-undo.json` still works. If the startup recovery button leaves `cordis.patch.yml` as `[]` beside a `.bak-*` file, startup asks before restoring: host settings come back, and third-party plugin rows stay disabled until you turn each one on. Copy for a later site page is in `docs/session-repair.md`. This is not a separate product.
+
 A bring-your-own index stores only the snapshot id, time, encrypted manifest, and chunk ids. Plugin specs stay inside the encrypted manifest. The server can see the account id, optional display name, device id, device label, snapshot time, snapshot kind, dsh version, the credential flag, padded byte total, chunk count, manifest size, and HMAC chunk ids. It cannot see paths or per-file sizes (`packages/core/src/crypto.js`, `packages/core/src/byo.js`).
 
 `auth.json`, `*.key`, `*.pem`, and private keys named `id_rsa` or `id_ed25519` are never included in a dsh snapshot. `.env` and `.credentials.yaml` stay out unless credential backup is turned on.
