@@ -9,7 +9,9 @@ export function formatSnapshot(snap) {
 }
 
 export function formatUndo(result) {
-  return `Restored ${result.id} (${result.files.length} files). The state before this undo is saved as ${result.backup}.`
+  const skipped = (result.hardLinks || []).filter((item) => item.skipped).length
+  const warning = skipped ? ` Skipped ${skipped} hard link(s) and did not write through them.` : ''
+  return `Restored ${result.id} (${result.files.length} files). The state before this undo is saved as ${result.backup}.${warning}`
 }
 
 export function formatTake(result) {

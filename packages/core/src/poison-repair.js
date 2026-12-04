@@ -5,6 +5,7 @@ import { HouhuiError } from './errors.js'
 import { createSnapshot, restoreSnapshot } from './engine.js'
 import { isSessionFile } from './scan.js'
 import { decompressZstdFrames, isZstd } from './session.js'
+import { writeReplacing } from './safe-write.js'
 import { atomicWrite } from './store.js'
 
 /**
@@ -13,6 +14,9 @@ import { atomicWrite } from './store.js'
  * A repeated 400 at the same messages[N] or column is a bad message. Known
  * shapes are cleaned in place. Anything else is rolled back to the event
  * before that message. The session file is snapshotted, encrypted, first.
+ * A hard-linked log is unlinked before the new bytes are written, so the
+ * other names of that inode stay unchanged. If the link cannot be removed,
+ * the log is not written.
  *
  * Reasoning-only interrupted messages are removed, not padded with an empty
  * text block. The harness skips empty text, so the provider would still see
@@ -410,7 +414,14 @@ export async function repairSession(opts) {
       mode = 0o600
     }
     await mkdir(join(file.abs, '..'), { recursive: true })
-    await atomicWrite(file.abs, bytes, mode || 0o600)
+    const placed = await writeReplacing(file.abs, bytes, mode || 0o600)
+    if (!placed.ok) {
+      throw new HouhuiError(
+        'hard_link',
+        `没有写入会话日志：它是硬链接（nlink ${placed.nlink}），断开失败。没有顺着链接改到别的文件。`,
+        placed.warning || 'Skipped a hard link.',
+      )
+    }
     written.push({ rel: file.rel, action: file.plan.action, seqs: file.plan.seqs })
   }
   const undo = {
