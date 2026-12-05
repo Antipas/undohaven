@@ -4,6 +4,7 @@ import { fileLockHeld, portOpen } from './lock.js'
 import { isSessionFile, isStraySessionsDir } from './scan.js'
 import { patchMountsRemovedTool } from './compat.js'
 import { inspectZstd, isZstd, readSessionHeader } from './session.js'
+import { missingWorkspaceIds } from './items.js'
 import { parseYaml, YamlError } from './yaml.js'
 
 function finding(level, code, path, zh, en) {
@@ -211,6 +212,22 @@ export async function doctor(dshHome, env = process.env) {
   if (sessions.length > 0 && workspaceMissing) {
     findings.push(finding('error', 'missing_workspace_registry', 'storages/workspace.json', '有会话但没有工作区登记。侧边栏会空，创建工作区也会失败', 'Sessions exist but the workspace registry is missing. The sidebar stays empty and workspace create fails'))
   }
+  const missingOrder = workspace ? missingWorkspaceIds(workspace) : []
+  if (missingOrder.length) {
+    findings.push({
+      ...finding(
+        'error',
+        'workspace_order_missing',
+        'storages/workspace.json',
+        `global.workspaceIds 里有对不上 tables.workspaces 的 id（${missingOrder.join(', ')}）。启动会报 registry order references missing workspace，全部工作区都会被藏起来。修复只拿掉对不上的 id。`,
+        `global.workspaceIds lists an id with no tables.workspaces entry (${missingOrder.join(', ')}). Startup reports registry order references missing workspace and hides every workspace. Repair removes only the unmatched id.`,
+      ),
+      quote: `workspace registry order references missing workspace '${missingOrder[0]}'`,
+      url: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14873',
+      repairable: true,
+      detail: { missing: missingOrder },
+    })
+  }
   if (workspace && sessions.length > 0) {
     const table = workspace.tables?.workspaces
     const count = table && typeof table === 'object' ? Object.keys(table).length : 0
@@ -224,7 +241,7 @@ export async function doctor(dshHome, env = process.env) {
         const ids = Array.isArray(record?.sessionIds) ? record.sessionIds : []
         for (const sessionId of ids) {
           if (!known.has(sessionId)) {
-            findings.push(finding('warn', 'workspace_session_missing', `storages/workspace.json#${id}`, `工作区登记了会话 ${sessionId}，但会话文件里没有这个头`, `Workspace record lists session ${sessionId}, but no session header has that id`))
+            findings.push(finding('warn', 'workspace_session_missing', `storages/workspace.json#${id}`, `工作区登记了会话 ${sessionId}，但这次没有读出会话头。这个 id 留在列表里，标成待修复，解析失败不会把它删掉。`, `Workspace record lists session ${sessionId}, but this pass did not read a header. The id stays in the list as needs-repair. A parse failure does not remove it.`))
           }
         }
       }

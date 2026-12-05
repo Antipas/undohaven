@@ -8,7 +8,8 @@ import { isAlwaysSecret } from './scan.js'
 import { atomicWrite } from './store.js'
 import { parseYaml } from './yaml.js'
 import { runProcess } from './proc.js'
-import { inspectProfileCompat, inspectStartupLogs, rescueScan, shadowSnapshotFiles, runOfficialRemove } from './doctor-compat.js'
+import { inspectProfileCompat, inspectStartupLogs, rescueScan, shadowSnapshotFiles, runOfficialRemove, forceRemoveOfficialOverlay } from './doctor-compat.js'
+import { isolateMissingWorkspaceIds } from './items.js'
 
 /**
  * External startup checkup. dsh often cannot start when these are wrong, so
@@ -36,6 +37,8 @@ export const OFFICIAL_BUNDLES = Object.freeze([
 export const DOCTOR_LINKS = Object.freeze({
   bundle: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14408',
   bom: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14459',
+  bomPowerShell: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14851',
+  workspaceOrder: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14873',
   sourceKind: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14411',
   bak: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14400',
 })
@@ -402,9 +405,9 @@ async function inspectPackage(dshHome, profile, shipped) {
       repairable: true,
       quote: DOCTOR_QUOTES.bom,
       url: DOCTOR_LINKS.bom,
-      detail: { file: 'package.json' },
-      zh: 'profile 的 package.json 开头是 UTF-8 BOM（EF BB BF）。readProfileManifest 直接 JSON.parse，启动会崩。',
-      en: 'The profile package.json starts with a UTF-8 BOM (EF BB BF). readProfileManifest calls JSON.parse on the raw text, and startup crashes.',
+      detail: { file: 'package.json', also: DOCTOR_LINKS.bomPowerShell },
+      zh: 'profile 的 package.json 开头是 UTF-8 BOM（EF BB BF）。readProfileManifest 直接 JSON.parse，启动会崩，报 Unexpected token \\uFEFF。Windows PowerShell 5.1 的 -Encoding UTF8 就会写成这样。',
+      en: 'The profile package.json starts with a UTF-8 BOM (EF BB BF). readProfileManifest calls JSON.parse on the raw text, and startup crashes with Unexpected token \\uFEFF. Windows PowerShell 5.1 -Encoding UTF8 writes that BOM. https://github.com/deepseek-ai/deepseek-harness/discussions/14851',
     }))
   } else if (kind) {
     findings.push(finding({
@@ -838,7 +841,23 @@ export async function repairStartup(opts) {
   }
   const env = opts.env || process.env
   const report = await startupCheckup(opts.dshHome, opts)
+  const workspace = await readWorkspaceDocument(opts.dshHome)
+  const workspaceFix = workspace?.doc ? isolateMissingWorkspaceIds(workspace.doc) : { changed: false, missing: [] }
   const repairable = report.findings.filter((item) => item.repairable)
+  if (workspaceFix.changed) {
+    repairable.push({
+      level: 'error',
+      code: 'workspace_order_missing',
+      path: 'storages/workspace.json',
+      profile: null,
+      repairable: true,
+      quote: `workspace registry order references missing workspace '${workspaceFix.missing[0]}'`,
+      url: DOCTOR_LINKS.workspaceOrder,
+      detail: { missing: workspaceFix.missing },
+      zh: `global.workspaceIds 里有对不上 tables.workspaces 的 id（${workspaceFix.missing.join(', ')}）。启动会报 registry order references missing workspace，全部工作区都会被藏起来。修复只拿掉对不上的 id，其余工作区和会话留着。`,
+      en: `global.workspaceIds lists an id with no tables.workspaces entry (${workspaceFix.missing.join(', ')}). Startup reports registry order references missing workspace and hides every workspace. Repair removes only the unmatched id. The other workspaces and their sessions stay.`,
+    })
+  }
   if (repairable.length === 0) {
     return {
       ok: true,
@@ -866,6 +885,15 @@ export async function repairStartup(opts) {
     if (seenRel.has(file.rel)) continue
     seenRel.add(file.rel)
     uniqueFiles.push(file)
+  }
+  if (workspaceFix.changed && workspace) {
+    uniqueFiles.push({
+      root: 'dsh',
+      rel: 'storages/workspace.json',
+      abs: workspace.abs,
+      mtimeMs: workspace.st.mtimeMs,
+      mode: workspace.st.mode,
+    })
   }
   const record = typeof opts.snapshot === 'function'
     ? await opts.snapshot(uniqueFiles)
@@ -967,18 +995,50 @@ export async function repairStartup(opts) {
     }
     const seenBundles = new Set()
     for (const item of mine) {
-      if (item.code !== 'shadowed_official' || !item.detail.remove) continue
-      if (seenBundles.has(item.detail.remove)) continue
-      seenBundles.add(item.detail.remove)
+      const bundle = item.code === 'shadowed_official'
+        ? item.detail.remove
+        : (item.code === 'unsupported_bundle_platform' && item.detail.official ? item.detail.name : null)
+      if (!bundle || seenBundles.has(bundle)) continue
+      seenBundles.add(bundle)
       const removed = await runOfficialRemove({
         profile,
-        bundle: item.detail.remove,
+        bundle,
         dshHome: opts.dshHome,
         env,
         removeBundle: opts.removeBundle,
       })
-      actions.push({ profile, action: 'remove_bundle', bundle: item.detail.remove, command: removed.command, removed: removed.removed, reason: removed.reason })
+      if (removed.removed || removed.reason === 'skipped' || removed.reason === 'bad-bundle-name') {
+        actions.push({ profile, action: 'remove_bundle', bundle, command: removed.command, removed: removed.removed, reason: removed.reason })
+        continue
+      }
+      const forced = await forceRemoveOfficialOverlay({
+        dshHome: opts.dshHome,
+        profile,
+        bundle,
+        host: item.detail.host || report.shipped.version,
+        packages: item.detail.packages,
+        now: opts.now,
+      })
+      actions.push({
+        profile,
+        action: 'force_remove_bundle',
+        bundle,
+        command: removed.command,
+        removed: forced.removed,
+        reason: removed.reason,
+        moved: forced.moved,
+        aside: forced.aside,
+      })
     }
+  }
+  if (workspaceFix.changed && workspace) {
+    await writeFile(workspace.abs, `${JSON.stringify(workspaceFix.document, null, 2)}\n`)
+    actions.push({
+      action: 'isolate_workspace',
+      path: 'storages/workspace.json',
+      missing: workspaceFix.missing,
+      kept: workspaceFix.kept,
+    })
   }
   if (typeof opts.align === 'function') {
     await opts.align({ dshHome: opts.dshHome, dataDir: opts.dataDir, dek: opts.dek, env, shipped: report.shipped })
@@ -999,6 +1059,19 @@ export async function repairStartup(opts) {
     findings: after.findings,
     errors: after.errors,
     hooks: hookStatus(restoreConfig, opts.align),
+  }
+}
+
+async function readWorkspaceDocument(dshHome) {
+  const abs = join(dshHome, 'storages', 'workspace.json')
+  try {
+    const buf = await readFile(abs)
+    const st = await stat(abs)
+    const doc = JSON.parse(buf.toString('utf8').replace(/^\uFEFF/, ''))
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null
+    return { abs, st, doc }
+  } catch {
+    return null
   }
 }
 

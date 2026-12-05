@@ -6,6 +6,8 @@
 
 `undohaven rescue sessions` and `undohaven guard sessions` are the read-only bad-session exam. `undohaven guard preflight <plugin-dir>` blocks a plugin that would append a surface message from `agent/pre-step`. `undohaven guard repair` and `undohaven guard undo` are the v4 Pro repair: snapshot first, keep the original, then the host session restore, or roll back.
 
+`undohaven guard preflight` blocks an official plugin that declares other platforms. `undohaven doctor repair` force-removes host packages a plugin replaced when uninstall is refused, strips a UTF-8 BOM from the profile `package.json`, and drops one stale workspace id without hiding the others. `undohaven guard repair` re-frames a single-frame v4 zstd session and leaves a session id in `workspace.json` when that session does not parse. No version bump in this change.
+
 `undohaven guard repair 400` (also `--error` or `--force`) cleans a session that repeats the same 400, after an encrypted snapshot. `undohaven guard undo 400` puts that session back from `repair-undo.json`. With no subcommand, `undohaven guard undo` uses whichever journal is newer. `undohaven guard config` reports a profile the startup recovery button moved aside, and `config-restore` puts entries back. No version bump in this change.
 
 ## 0.1.14

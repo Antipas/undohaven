@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
+import { hostVersionSkew, platformExcludesHost } from './doctor-compat.js'
 import { HouhuiError } from './errors.js'
 import { applyDisabledFlags } from './plugins.js'
 import { escapesTree } from './scan.js'
@@ -91,27 +92,68 @@ async function collectSessionBreakHits(dir) {
   return { hits, incomplete }
 }
 
-export async function preflightPlugin(dir) {
+async function readPluginManifest(dir) {
+  try {
+    const text = (await readFile(join(dir, 'package.json'))).toString('utf8').replace(/^\uFEFF/, '')
+    const manifest = JSON.parse(text)
+    if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return null
+    return manifest
+  } catch {
+    return null
+  }
+}
+
+export async function preflightPlugin(dir, opts = {}) {
   if (!dir || typeof dir !== 'string') {
     throw new HouhuiError('need_plugin', '用法：undohaven guard preflight <插件目录>', 'Usage: undohaven guard preflight <plugin-dir>')
   }
   const { hits, incomplete } = await collectSessionBreakHits(dir)
-  const block = hits.length > 0
+  const manifest = await readPluginManifest(dir)
+  const platform = opts.platform || process.platform
+  const clash = manifest ? platformExcludesHost(manifest, platform) : null
+  const official = typeof manifest?.name === 'string' && manifest.name.startsWith('@deepseek-ai/')
+  const platformBlock = !!(clash && official)
+  const platformWarn = !!(clash && !official)
+  const skew = hostVersionSkew(manifest, opts.hostVersion)
+  const block = hits.length > 0 || platformBlock
+  const warn = !block && (platformWarn || skew.length > 0)
+  const name = manifest?.name || 'plugin'
+  const platforms = clash ? clash.platforms.join(', ') : ''
+  const host = clash?.platform || platform
+  let zh
+  let en
+  if (hits.length && platformBlock) {
+    zh = `这个插件可能在新会话的第一轮把 surface 写坏。另外 ${name} 声明只支持 ${platforms}，当前宿主是 ${host}。官方插件安装已拦截，避免依赖盖住宿主自带的包。`
+    en = `This plugin may break a new session on the first turn by appending a surface event from agent/pre-step. Install is blocked. ${name} declares Host platforms ${platforms} and this host is ${host}. This official plugin is blocked before install so its dependencies cannot replace the host packages.`
+  } else if (platformBlock) {
+    zh = `${name} 声明只支持 ${platforms}，当前宿主是 ${host}。这是官方插件，安装已拦截，避免它的依赖盖住宿主自带的包。`
+    en = `${name} declares Host platforms ${platforms} and this host is ${host}. This official plugin is blocked before install so its dependencies cannot replace the host packages.`
+  } else if (hits.length) {
+    zh = '这个插件可能在新会话的第一轮把 surface 写坏。安装已拦截。'
+    en = 'This plugin may break a new session on the first turn by appending a surface event from agent/pre-step. Install is blocked.'
+  } else if (platformWarn) {
+    zh = `${name} 声明只支持 ${platforms}，当前宿主是 ${host}。这不是官方包，安装没有拦截，但它的依赖仍可能留在 profile 里。`
+    en = `${name} declares Host platforms ${platforms} and this host is ${host}. It is not an official package, so install is not blocked. Dependencies it installs can still stay in the profile.`
+  } else if (skew.length) {
+    zh = `${name} 把宿主包钉在 ${skew.join(', ')}，和当前宿主 ${opts.hostVersion} 不一致。安装没有拦截，装上之后可能顶替宿主的同名包。`
+    en = `${name} pins host packages at ${skew.join(', ')}, which is not this host ${opts.hostVersion}. Install is not blocked. Those dependencies can still replace the host copies.`
+  } else if (incomplete) {
+    zh = '没有在已读的源码里看到这个写法，但包没有读完，不能当成安全。'
+    en = 'The checked files did not show that pattern, but the package was not read completely, so this is not a clean bill.'
+  } else {
+    zh = '没有看到会弄坏新会话的 pre-step surface 写入。'
+    en = 'No session-breaking pre-step surface append was found.'
+  }
   return {
     block,
+    warn,
     incomplete: incomplete && !block,
-    pattern: block ? 'pre-step-surface-append' : null,
+    pattern: hits.length ? 'pre-step-surface-append' : (platformBlock ? 'unsupported-official-platform' : null),
     hits: hits.slice(0, 8),
-    zh: block
-      ? '这个插件可能在新会话的第一轮把 surface 写坏。安装已拦截。'
-      : incomplete
-        ? '没有在已读的源码里看到这个写法，但包没有读完，不能当成安全。'
-        : '没有看到会弄坏新会话的 pre-step surface 写入。',
-    en: block
-      ? 'This plugin may break a new session on the first turn by appending a surface event from agent/pre-step. Install is blocked.'
-      : incomplete
-        ? 'The checked files did not show that pattern, but the package was not read completely, so this is not a clean bill.'
-        : 'No session-breaking pre-step surface append was found.',
+    platform: clash ? { name, platforms: clash.platforms, platform: host, official } : null,
+    skew,
+    zh,
+    en,
   }
 }
 
