@@ -283,7 +283,7 @@ async function cmdDoctorRepair(ctx, flags) {
       `Encrypted snapshot ${result.snapshotId} was taken before the repair. Undo: undohaven doctor undo. Removed half-extracted directories are not put back.`,
     )
     : bi('没有可以自动修的项目。', 'Nothing repairable was found.')
-  const detail = (result.actions || []).map((action) => `${action.action || 'action'} ${action.profile || ''} ${action.path || ''}`.trim())
+  const detail = (result.actions || []).map((action) => `${action.action || 'action'} ${action.profile || ''} ${action.bundle || ''} ${action.path || ''}`.trim())
   const installs = (result.install || []).map((item) => `install ${item.profile}: ${item.installed ? 'ok' : item.reason}`)
   const text = [summary, ...detail, ...installs].filter(Boolean).join('\n')
   emit(ctx, { text, ...result, tier })
@@ -870,8 +870,8 @@ async function cmdRescueScan(ctx, flags) {
     if (report.findings.length === 0) console.log(bi('没有发现把宿主包写成依赖的插件。', 'No plugin declares a host package as its own dependency.'))
     for (const item of report.findings) console.log(formatStartupFinding(item))
     console.log(bi(
-      '停用嫌疑插件：undohaven rescue disable（Pro，先加密快照）。回到一份快照：undohaven rescue --to <id>。撤销刚才的停用：undohaven rescue undo。',
-      'Disable the suspect: undohaven rescue disable (Pro, snapshot first). Roll back to a snapshot: undohaven rescue --to <id>. Undo the disable: undohaven rescue undo.',
+      '停用嫌疑插件：undohaven rescue disable（Pro，先加密快照）。官方插件被市场拒绝卸载（not-removable）时，用 undohaven doctor repair 强制移走被顶替的宿主包。回到一份快照：undohaven rescue --to <id>。撤销刚才的停用：undohaven rescue undo。',
+      'Disable the suspect: undohaven rescue disable (Pro, snapshot first). When the marketplace refuses an official plugin (not-removable), undohaven doctor repair moves the replaced host packages aside. Roll back to a snapshot: undohaven rescue --to <id>. Undo the disable: undohaven rescue undo.',
     ))
   }
   return report.ok ? 0 : 1
@@ -902,7 +902,9 @@ async function cmdRescueDisable(ctx, flags) {
 
 function formatSessionFinding(item) {
   const cause = item.plugin ? `cause ${item.sourceKind || 'plugin'} plugin ${item.plugin}` : (item.sourceKind ? `source ${item.sourceKind}` : '')
-  return `${item.sessionId}  ${item.code}  seq ${item.seq ?? '-'}  ${item.type || '-'}  ${cause}`.trim()
+  const pending = item.pending ? ' needs-repair' : ''
+  const bak = item.bak ? ` bak ${item.bak}` : ''
+  return `${item.sessionId}  ${item.code}${pending}  seq ${item.seq ?? '-'}  ${item.type || '-'}  ${cause}${bak}`.trim()
 }
 
 async function cmdSessionExam(ctx, flags, from) {
@@ -1078,10 +1080,11 @@ async function cmdGuard(ctx, flags, positionals) {
   if (action === 'preflight') {
     const dir = positionals[1]
     if (!dir) throw new HouhuiError('need_plugin', '用法：undohaven guard preflight <插件目录>', 'Usage: undohaven guard preflight <plugin-dir>')
-    const result = await preflightPlugin(dir)
+    const shipped = await readShippedRelease({ ...doctorOpts(ctx, flags), env: ctx.env })
+    const result = await preflightPlugin(dir, { platform: process.platform, hostVersion: shipped.version })
     emit(ctx, { text: bi(result.zh, result.en), ...result })
     if (result.block) return 1
-    if (result.incomplete) return 2
+    if (result.warn || result.incomplete) return 2
     return 0
   }
   if (action === 'repair') return cmdGuardRepair(ctx, flags, positionals, tier)

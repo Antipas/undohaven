@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { basename, join, sep } from 'node:path'
 import { runProcess } from './proc.js'
 import { isAlwaysSecret } from './scan.js'
@@ -6,8 +6,10 @@ import { isAlwaysSecret } from './scan.js'
 /**
  * Profile copies of @deepseek-ai/dsh-* that do not match the host, plus a
  * static 0.2.3-alpha.3 hint for plugins that are already installed.
- * Read-only. Repair calls `dsh plugin --profile <name> remove <bundle>`
- * and does not delete node_modules itself.
+ * Read-only scan. Repair tries `dsh plugin remove` and, when that command is
+ * missing or the marketplace answers not-removable, moves the replaced
+ * profile copies aside and drops the dependency. The host's own copies then
+ * load again. Session files are not deleted.
  */
 
 export const RELEASE_023 = '0.2.3-alpha.3'
@@ -18,6 +20,7 @@ export const COMPAT_LINKS = Object.freeze({
   skills: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14515',
   desktop: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14497',
   rescue: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14671',
+  overlay: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14924',
   release: RELEASE_URL,
 })
 
@@ -83,10 +86,54 @@ function depEdges(manifest) {
   return names
 }
 
-function platformList(manifest) {
+const PLATFORM_ALIAS = {
+  macos: 'darwin',
+  mac: 'darwin',
+  osx: 'darwin',
+  windows: 'win32',
+  win: 'win32',
+}
+
+export function canonicalPlatform(name) {
+  const text = String(name || '').trim().toLowerCase()
+  return PLATFORM_ALIAS[text] || text
+}
+
+/** `dsh.bundle.platforms`, then `dsh.platforms`, then npm `os`. Omission means every platform. */
+export function declaredPlatforms(manifest) {
   const listed = manifest?.dsh?.platforms || manifest?.dsh?.bundle?.platforms || manifest?.os
   if (!Array.isArray(listed) || listed.length === 0) return null
-  return listed.map((item) => String(item))
+  const names = []
+  for (const item of listed) {
+    if (typeof item !== 'string') continue
+    const text = item.trim()
+    if (text) names.push(text)
+  }
+  return names.length ? names : null
+}
+
+export function platformExcludesHost(manifest, platform) {
+  const listed = declaredPlatforms(manifest)
+  const host = canonicalPlatform(platform)
+  if (!listed || !host) return null
+  if (listed.map((item) => canonicalPlatform(item)).includes(host)) return null
+  return { platforms: listed, platform: host }
+}
+
+export function hostVersionSkew(manifest, hostVersion) {
+  if (!hostVersion || !manifest || typeof manifest !== 'object') return []
+  const skewed = []
+  for (const bag of [manifest.dependencies, manifest.peerDependencies, manifest.optionalDependencies]) {
+    for (const [name, spec] of Object.entries(bag || {})) {
+      if (typeof spec !== 'string' || !name.startsWith('@deepseek-ai/dsh')) continue
+      if (/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(spec) && spec !== hostVersion) skewed.push(`${name}@${spec}`)
+    }
+  }
+  return skewed
+}
+
+function platformList(manifest) {
+  return declaredPlatforms(manifest)
 }
 
 async function readJson(abs, max = PKG_CAP) {
@@ -219,25 +266,27 @@ export async function inspectProfileCompat(dshHome, profile, opts = {}) {
         chain: chains[0] || [],
         packages: [...new Set((chains[0] || []).concat(remove ? [remove] : []))],
       },
-      zh: `${item.name}@${item.version} 在 profile 里，宿主是 ${host}。加载器会先用这份旧包，版本守卫只在 stderr 打一行，Workspace / Session 会一直 pending。带进来的 bundle 是 ${chainText}。同类新建失败还会出现 ${COMPAT_QUOTES.skills}。`,
-      en: `${item.name}@${item.version} is installed in the profile and the host is ${host}. The loader prefers this older copy, the version guard only prints a line on stderr, and Workspace / Session stay pending. The bundle that brought it in is ${chainText}. A similar new-session failure is ${COMPAT_QUOTES.skills}. ${COMPAT_QUOTES.workspace}`,
+      zh: `${item.name}@${item.version} 在 profile 里，宿主是 ${host}。加载器会先用这份旧包，版本守卫只在 stderr 打一行，Workspace / Session 会一直 pending。带进来的 bundle 是 ${chainText}。同类新建失败还会出现 ${COMPAT_QUOTES.skills}。会话文件还在磁盘上，是核心包被顶替了。市场若报 not-removable（这个插件由桌面端自己管理），修复会把顶替的包挪走并删掉依赖。${COMPAT_LINKS.overlay}`,
+      en: `${item.name}@${item.version} is installed in the profile and the host is ${host}. The loader prefers this older copy, the version guard only prints a line on stderr, and Workspace / Session stay pending. The bundle that brought it in is ${chainText}. A similar new-session failure is ${COMPAT_QUOTES.skills}. ${COMPAT_QUOTES.workspace} The session files are still on disk; host packages in the profile were replaced. If the marketplace reports not-removable (the desktop manages this plugin), repair moves those copies aside and drops the dependency. ${COMPAT_LINKS.overlay}`,
     }))
   }
   for (const name of direct) {
     const item = installed.get(name)
     if (!item) continue
     const hosts = platformList(item.manifest)
-    if (!hosts || hosts.includes(platform)) continue
+    if (!hosts || hosts.map((item) => canonicalPlatform(item)).includes(canonicalPlatform(platform))) continue
+    const official = name.startsWith('@deepseek-ai/')
     findings.push(finding({
-      level: 'warn',
+      level: official ? 'error' : 'warn',
       code: 'unsupported_bundle_platform',
       path: `profiles/${profile}/node_modules/${name}/package.json`,
       profile,
+      repairable: official,
       quote: `UnsupportedBundlePlatformError: Bundle supports Host platforms ${hosts.join(', ')}; the DSH Host is running ${platform}`,
-      url: COMPAT_LINKS.shadow,
-      detail: { name, platforms: hosts, platform },
-      zh: `${name} 声明只支持 ${hosts.join(', ')}，当前宿主是 ${platform}。bundle 会被跳过，但它装进 profile 的依赖还会留着。`,
-      en: `${name} declares Host platforms ${hosts.join(', ')} and this host is ${platform}. The bundle is skipped, and the dependencies it installed in the profile stay behind.`,
+      url: COMPAT_LINKS.overlay,
+      detail: { name, platforms: hosts, platform, official },
+      zh: `${name} 声明只支持 ${hosts.join(', ')}，当前宿主是 ${platform}。bundle 会被跳过，但它装进 profile 的依赖还会留着。安装前用 undohaven guard preflight 拦截官方插件。装上之后市场可能以 not-removable 拒绝卸载。`,
+      en: `${name} declares Host platforms ${hosts.join(', ')} and this host is ${platform}. The bundle is skipped, and the dependencies it installed in the profile stay behind. undohaven guard preflight blocks an official plugin with this mismatch before install. After install the marketplace can refuse uninstall with not-removable.`,
     }))
   }
   for (const name of direct) {
@@ -621,7 +670,90 @@ export async function runOfficialRemove(opts) {
     await runProcess(bin, planned.argv, { env: opts.env, stdio: 'pipe', cwd: opts.dshHome })
     return { ...planned, removed: true, reason: null }
   } catch (error) {
+    const text = `${error?.stderr || ''}\n${error?.stdout || ''}\n${error?.message || ''}`
+    if (/not-removable/.test(text)) return { ...planned, removed: false, reason: 'not-removable' }
     const code = error?.exitCode
     return { ...planned, removed: false, reason: code ? `exit ${code}` : 'remove-failed' }
+  }
+}
+
+/**
+ * Offline uninstall for a plugin the marketplace will not remove.
+ * Drops the dependency and moves profile copies of @deepseek-ai/* that are
+ * not the host version into profiles/<profile>/.undohaven-aside/. The app's
+ * own copies then resolve again. Session and workspace files stay put.
+ */
+export async function forceRemoveOfficialOverlay(opts) {
+  const profile = opts.profile
+  const bundle = opts.bundle
+  if (!/^[\w.-]+$/.test(profile || '') || !BUNDLE_NAME.test(bundle || '')) {
+    return { removed: false, reason: 'bad-name', moved: [], aside: null, dropped: false }
+  }
+  const dir = join(opts.dshHome, 'profiles', profile)
+  const pkgPath = join(dir, 'package.json')
+  let pkg = null
+  try {
+    pkg = JSON.parse((await readFile(pkgPath, 'utf8')).replace(/^\uFEFF/, ''))
+  } catch {
+    pkg = null
+  }
+  let dropped = false
+  if (pkg && typeof pkg === 'object' && !Array.isArray(pkg)) {
+    for (const bag of ['dependencies', 'optionalDependencies', 'devDependencies']) {
+      if (pkg[bag] && Object.prototype.hasOwnProperty.call(pkg[bag], bundle)) {
+        delete pkg[bag][bundle]
+        dropped = true
+      }
+    }
+  }
+  const host = opts.host || null
+  const listed = new Set(Array.isArray(opts.packages) ? opts.packages : [])
+  const scope = join(dir, 'node_modules', '@deepseek-ai')
+  let names = []
+  try {
+    names = await readdir(scope)
+  } catch {
+    names = []
+  }
+  const moving = []
+  for (const name of names) {
+    if (!name || name.startsWith('.') || name.includes('/') || name.includes('\\') || name.includes('..')) continue
+    const full = `@deepseek-ai/${name}`
+    let version = null
+    try {
+      const manifest = JSON.parse((await readFile(join(scope, name, 'package.json'), 'utf8')).replace(/^\uFEFF/, ''))
+      version = typeof manifest.version === 'string' ? manifest.version : null
+    } catch {
+      version = null
+    }
+    const skewed = host ? !!(version && version !== host) : listed.has(full)
+    if (skewed || full === bundle) moving.push(name)
+  }
+  if (!dropped && moving.length === 0) {
+    return { removed: false, reason: 'nothing-to-remove', moved: [], aside: null, dropped: false }
+  }
+  const stamp = new Date(opts.now || Date.now()).toISOString().replace(/[:.]/g, '-')
+  const asideRel = `profiles/${profile}/.undohaven-aside/${stamp}`
+  const aside = join(dir, '.undohaven-aside', stamp, 'node_modules', '@deepseek-ai')
+  const moved = []
+  if (moving.length) await mkdir(aside, { recursive: true })
+  for (const name of moving) {
+    const src = join(scope, name)
+    try {
+      const st = await lstat(src)
+      if (st.isSymbolicLink() || !st.isDirectory()) continue
+      await rename(src, join(aside, name))
+      moved.push(`@deepseek-ai/${name}`)
+    } catch {
+      /* already gone, or not a directory we can move */
+    }
+  }
+  if (dropped && pkg) await writeFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
+  return {
+    removed: dropped || moved.length > 0,
+    reason: 'forced',
+    moved,
+    aside: moved.length ? asideRel : null,
+    dropped,
   }
 }
