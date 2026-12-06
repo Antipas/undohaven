@@ -50,6 +50,8 @@ test('plan limits and prices match the offer', () => {
   assert.equal(PLANS.free.historyDays, 7)
   assert.equal(PLANS.free.devices, 1)
   assert.equal(PLANS.free.machineMigration, false)
+  assert.equal(PLANS.free.pathRemap, false)
+  assert.equal(PLANS.pro.pathRemap, true)
   assert.equal(PLANS.free.crossMajorDowngrade, false)
   assert.equal(PLANS.pro.storageBytes, 50 * 1024 ** 3)
   assert.equal(PLANS.pro.historyDays, 90)

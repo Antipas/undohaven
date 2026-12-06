@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import { createInterface } from 'node:readline/promises'
 import { join, resolve } from 'node:path'
 import { newDeviceLabel } from 'undohaven-core'
 import {
@@ -38,6 +39,8 @@ import {
   resolveDataDir,
   resolveDshHome,
   restoreSnapshot,
+  applyPathRemap,
+  parseRemapSpec,
   pinSnapshot,
   scanGuard,
   rollbackGuard,
@@ -400,6 +403,85 @@ async function cmdList(ctx) {
   return 0
 }
 
+function remapArgs(flags) {
+  const raw = flags.remap
+  if (raw == null || raw === true) return []
+  const list = Array.isArray(raw) ? raw : [raw]
+  return list.map((item) => parseRemapSpec(String(item)))
+}
+
+async function tierOf(cloud) {
+  if (!cloud?.account) return 'free'
+  try {
+    const account = await cloud.account()
+    if (account.plan === 'pro' || account.features?.pathRemap || account.features?.machineMigration || account.features?.guardRealtime) {
+      return 'pro'
+    }
+  } catch {
+    return 'free'
+  }
+  return 'free'
+}
+
+function remapNote(remap) {
+  if (!remap || remap.status === 'unchanged') return { zh: '', en: '' }
+  if (remap.status === 'remapped' || remap.status === 'official') {
+    const count = remap.files?.length || 0
+    return {
+      zh: ` 已按确认改写 ${count} 个会话的第一帧路径。`,
+      en: ` Rewrote the first-frame path of ${count} session(s) after confirmation.`,
+    }
+  }
+  if (remap.status === 'needs_confirmation') {
+    const lines = (remap.proposals || []).map((row) => `${row.from} -> ${row.to || '?'}`)
+    return {
+      zh: ` 这些路径在这台机器上不存在，会话字节没有改。专业版确认后才改写：${lines.join('；') || '请用 --remap 旧=新'}`,
+      en: ` These paths are not on this machine, so session bytes were not changed. Pro rewrites them only after confirmation: ${lines.join('; ') || 'pass --remap old=new'}`,
+    }
+  }
+  if (remap.status === 'pro_required') {
+    return {
+      zh: ' 有路径对不上这台机器。换机路径重指是专业版功能，这次没有改会话字节。',
+      en: ' Some paths do not match this machine. Cross-machine path remapping is a Pro feature, so session bytes were not changed.',
+    }
+  }
+  if (remap.status === 'rolled_back') {
+    return {
+      zh: ` 路径改写后宿主没有加载成功（${remap.verifyError || remap.code}），已退回改写前快照 ${remap.snapshotId}。`,
+      en: ` The host did not load the remapped session (${remap.verifyError || remap.code}). Rolled back to snapshot ${remap.snapshotId}.`,
+    }
+  }
+  return { zh: '', en: '' }
+}
+
+async function promptRemap(ctx, remap, applyOpts) {
+  if (!remap || remap.status !== 'needs_confirmation' || ctx.json || !process.stdin.isTTY) return remap
+  const proposals = remap.proposals || []
+  console.error(bi(
+    '恢复已经写回。下面的路径在这台机器上不存在。确认后只改每个会话日志的第一帧头，并更新 workspace.json。',
+    'The snapshot is written back. These paths are not on this machine. After confirmation only the first frame of each session log is rewritten, and workspace.json is updated.',
+  ))
+  for (const row of proposals) console.error(`${row.from} -> ${row.to || bi('（需要 --remap）', '(pass --remap)')}`)
+  for (const row of remap.paths || []) {
+    if (!proposals.some((item) => item.from === row.path || (item.covers || []).includes(row.path))) {
+      console.error(row.path)
+    }
+  }
+  const rl = createInterface({ input: process.stdin, output: process.stderr })
+  try {
+    const answer = await rl.question(bi('改写这些路径？[y/N] ', 'Rewrite these paths? [y/N] '))
+    if (answer.trim().toLowerCase() !== 'y') return remap
+  } finally {
+    rl.close()
+  }
+  const mappings = proposals.filter((row) => row.from && row.to)
+  if (!mappings.length) {
+    console.error(bi('没有可以自动套用的新路径。请加上 --remap 旧路径=新路径。', 'No destination was suggested. Pass --remap old=new.'))
+    return remap
+  }
+  return applyPathRemap({ ...applyOpts, confirmRemap: true, remap: mappings, tier: 'pro' })
+}
+
 async function cmdRestore(ctx, flags) {
   const localFile = flags.local
   let id = flags.to
@@ -412,7 +494,9 @@ async function cmdRestore(ctx, flags) {
   }
   if (!id) throw new HouhuiError('need_target', '请提供 --to <快照> 或 --local <文件>', 'Pass --to <snapshot> or --local <file>')
   const dek = await ensureDek(ctx)
-  const { cloud } = localFile ? { cloud: null } : await cloudFor(ctx)
+  const { cloud } = await cloudFor(ctx)
+  const tier = await tierOf(cloud)
+  const remap = remapArgs(flags)
   const scope = flags.scope || 'all'
   if (!['sessions', 'storages', 'config', 'profile', 'all', 'tasks', 'session'].includes(scope)) {
     throw new HouhuiError('bad_scope', '范围只能是 sessions、storages、config、profile、tasks、session 或 all', 'Scope must be sessions, storages, config, profile, tasks, session, or all')
@@ -425,11 +509,23 @@ async function cmdRestore(ctx, flags) {
     id,
     scope,
     session: flags.session,
-    cloud,
+    cloud: localFile ? null : cloud,
     env: ctx.env,
+    tier,
+    remap,
+    confirmRemap: (flags.yes === true || remap.length > 0) && tier === 'pro',
   })
+  result.remap = await promptRemap(ctx, result.remap, {
+    dek,
+    dataDir: ctx.dataDir,
+    dshHome: ctx.dshHome,
+    agentsHome: ctx.agentsHome,
+    env: ctx.env,
+    skipLockCheck: false,
+  })
+  const note = remapNote(result.remap)
   emit(ctx, {
-    text: bi(`已恢复 ${result.files} 个文件，来自 ${result.id}${result.safetyId ? `。恢复前安全快照 ${result.safetyId}` : ''}`, `Restored ${result.files} files from ${result.id}${result.safetyId ? `. Safety snapshot ${result.safetyId}` : ''}`),
+    text: bi(`已恢复 ${result.files} 个文件，来自 ${result.id}${result.safetyId ? `。恢复前安全快照 ${result.safetyId}` : ''}${note.zh}`, `Restored ${result.files} files from ${result.id}${result.safetyId ? `. Safety snapshot ${result.safetyId}` : ''}${note.en}`),
     ok: true,
     ...result,
     safetyCloudError: result.safetyCloudError ? String(result.safetyCloudError.message || result.safetyCloudError) : null,
@@ -441,9 +537,11 @@ async function cmdRestore(ctx, flags) {
     await maybePrompt(ctx, 'rollback')
   }
   await reportAnonymousEvent(ctx.dataDir, 'rollback', { scope: flags.scope || 'all' }, ctx.env).catch(() => {})
-  if (cloud) {
+  if (!localFile && cloud) {
     try { await cloud.track('rollback_success', { id: result.id }) } catch { /* offline is fine */ }
   }
+  if (result.remap?.status === 'rolled_back') return 1
+  if (result.remap?.status === 'pro_required' && remap.length) return 4
   return 0
 }
 
@@ -578,6 +676,8 @@ async function cmdMigrate(ctx, flags) {
   const { cloud } = await cloudFor(ctx)
   if (!cloud) throw new HouhuiError('login_required', '请先登录', 'Log in first')
   if (!flags.to) throw new HouhuiError('need_target', '请用 --to 选择快照', 'Pass --to with the snapshot id')
+  const remap = remapArgs(flags)
+  const dek = await ensureDek(ctx)
   const result = await migrateMachine({
     dataDir: ctx.dataDir,
     dshHome: ctx.dshHome,
@@ -586,16 +686,29 @@ async function cmdMigrate(ctx, flags) {
     cloud,
     env: ctx.env,
     scope: flags.scope || 'all',
+    tier: 'pro',
+    remap,
+    confirmRemap: flags.yes === true || remap.length > 0,
+    dek,
   })
+  result.restored.remap = await promptRemap(ctx, result.restored.remap, {
+    dek,
+    dataDir: ctx.dataDir,
+    dshHome: ctx.dshHome,
+    agentsHome: ctx.agentsHome,
+    env: ctx.env,
+  })
+  const note = remapNote(result.restored.remap)
   emit(ctx, {
     text: bi(
-      `已迁移 ${result.restored.files} 个文件，并重装 ${result.reinstalled.length} 个 profile`,
-      `Migrated ${result.restored.files} files and reinstalled ${result.reinstalled.length} profiles`,
+      `已迁移 ${result.restored.files} 个文件，并重装 ${result.reinstalled.length} 个 profile${note.zh}`,
+      `Migrated ${result.restored.files} files and reinstalled ${result.reinstalled.length} profiles${note.en}`,
     ),
     ok: true,
     ...result,
     restored: { ...result.restored, safetyCloudError: result.restored.safetyCloudError ? String(result.restored.safetyCloudError.message || result.restored.safetyCloudError) : null },
   })
+  if (result.restored.remap?.status === 'rolled_back') return 1
   return 0
 }
 
@@ -1270,7 +1383,7 @@ function help() {
     'undohaven doctor [repair|undo] [--runtime file] [--app-root dir] [--release version] [--no-install]',
     'undohaven snapshot [--include-credentials] [--tag name]',
     'undohaven list',
-    'undohaven restore --to <id> [--scope sessions|storages|config|tasks|session|all] [--session <id>] [--local <file>]',
+    'undohaven restore --to <id> [--scope sessions|storages|config|tasks|session|all] [--session <id>] [--local <file>] [--remap old=new] [--yes]',
     'undohaven login [--api URL] [--device-name name] [--recovery]',
     'undohaven logout',
     'undohaven trial',
@@ -1290,7 +1403,7 @@ function help() {
     'undohaven guard config-restore --profile <name> [--item <id>] [--from bak|<snapshot>]',
     'undohaven drop <file> [--hours 1|6|24|48]',
     'undohaven take <url> [--output path]',
-    'undohaven migrate-machine --to <id>',
+    'undohaven migrate-machine --to <id> [--remap old=new] [--yes]',
     'undohaven upgrade <version>',
     'undohaven export --local <file>',
     '',

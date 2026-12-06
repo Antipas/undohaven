@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+`undohaven restore` and `undohaven migrate-machine` accept `--remap old=new` and `--yes`. Pro uses them to point restored sessions at directories on this machine. A free restore still writes the original paths.
+
 `undohaven doctor` reports a read-only startup checkup, including shadowed official packages and a 0.2.3-alpha.3 hint. `undohaven doctor repair` and `undohaven doctor undo` are the Pro repair. `undohaven rescue` scans from outside the host; `rescue disable` and `rescue undo` are the Pro row disable. `undohaven drop` and `undohaven take`.
 
 `undohaven rescue sessions` and `undohaven guard sessions` are the read-only bad-session exam. `undohaven guard preflight <plugin-dir>` blocks a plugin that would append a surface message from `agent/pre-step`. `undohaven guard repair` and `undohaven guard undo` are the v4 Pro repair: snapshot first, keep the original, then the host session restore, or roll back.

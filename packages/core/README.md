@@ -14,7 +14,7 @@ Homepage: https://undohaven.com/
 
 ## dsh compatibility
 
-The engine snapshots and restores a dsh home as bytes. Checked against dsh 0.2.2-rc.5 and session-workspace-root: session logs, `header.cwd`, and workspace paths are not rewritten. Restore drops `tool-working-directory` and `@deepseek-ai/dsh-tool-working-directory` so the profile loads on 0.2.2-rc.3 and later, and keeps the `working-directory` Host service. An older dsh that does not know `workspace-root/change` refuses a log that contains it. This package does not move the workspace root.
+The engine snapshots and restores a dsh home as bytes. Checked against dsh 0.2.2-rc.5 and session-workspace-root. A free restore does not rewrite session logs, `header.cwd`, or workspace paths. Pro cross-machine restore (`pathRemap` on the Pro plan) rewrites only the first-frame `header.cwd`, and only after a confirmed old-to-new mapping. It updates `storages/workspace.json` and moves the session directory with the host `projectKey`. Bytes after the first frame stay as stored. The host must load the rewritten session; otherwise the pre-remap snapshot is written back. Restore drops `tool-working-directory` and `@deepseek-ai/dsh-tool-working-directory` so the profile loads on 0.2.2-rc.3 and later, and keeps the `working-directory` Host service. An older dsh that does not know `workspace-root/change` refuses a log that contains it. This package does not move the workspace root by itself.
 
 ## Paid API (x402)
 
