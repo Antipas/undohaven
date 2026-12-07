@@ -16,6 +16,8 @@ import {
   saveConfig,
   pinSnapshot,
   scanGuard,
+  prepareGuardUpdate,
+  resumeAfterGuardUpdate,
   uploadPendingLocal,
   watchStorages,
   watchProfiles,
@@ -88,6 +90,15 @@ export function createRuntime(ctx, config = {}, hooks = {}) {
     },
     async boot() {
       const paths = runtime.paths()
+      try {
+        runtime.guardResume = await resumeAfterGuardUpdate({
+          dshHome: paths.dshHome,
+          dataDir: paths.dataDir,
+          send: hooks.sendResume,
+        })
+      } catch (error) {
+        runtime.guardResume = { prompts: [], error: error.message }
+      }
       try {
         const { dek } = await loadDek(paths.dataDir)
         if (!runtime.watch) {
@@ -221,6 +232,7 @@ export function mount(connection, runtime) {
         lastSnapshot: runtime.lastSnapshot,
         lastError: runtime.lastError,
         upgrade: prompts.upgrade || null,
+        guardResume: runtime.guardResume || null,
         profileWipe: prompts.profileWipe || null,
         zh: unlocked ? '已解锁' : '未解锁，先在这里或命令行登录',
         en: unlocked ? 'Unlocked' : 'Locked. Log in here or with the CLI',
@@ -233,6 +245,26 @@ export function mount(connection, runtime) {
     const { cloud } = await cloudFromConfig(paths.dataDir)
     const snapshots = await listSnapshots({ dataDir: paths.dataDir, cloud, allowCloudFailure: true })
     return jsonResponse(200, { snapshots })
+  })))
+  stops.push(route('/api/undohaven/guard/update', ['POST'], 'buffered', guarded(async (request) => {
+    const body = await readJson(request)
+    const wait = Number(body.waitMs)
+    const timeoutMs = Number.isFinite(wait) ? Math.min(Math.max(wait, 0), 120000) : 15000
+    const paths = pathsOf()
+    const journal = await prepareGuardUpdate({ ...paths, timeoutMs, intervalMs: 250 })
+    runtime.guardUpdate = journal
+    return jsonResponse(200, {
+      ok: true,
+      idle: journal.idle,
+      turns: journal.turns,
+      waitedMs: journal.waitedMs,
+      zh: journal.idle
+        ? '现在没有在跑的回合，可以更新。更新会重启 dsh。'
+        : `还有 ${journal.turns.length} 个回合在跑。已记下，更新重启后会提示续跑。`,
+      en: journal.idle
+        ? 'No turn is running. The update can proceed. It restarts dsh.'
+        : `Recorded ${journal.turns.length} in-flight turn(s). After the update restarts dsh, Guard prompts to continue them.`,
+    })
   })))
   stops.push(route('/api/undohaven/snapshot', ['POST'], 'buffered', guarded(async () => {
     const snap = await runtime.snapshot('manual')

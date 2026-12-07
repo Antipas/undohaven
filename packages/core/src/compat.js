@@ -1,5 +1,6 @@
-import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { writeReplacing } from './safe-write.js'
 
 /** Removed in dsh 0.2.2-rc.3. The Host service `working-directory` stays. */
 export const REMOVED_WORKING_DIRECTORY_TOOL = {
@@ -66,9 +67,14 @@ export function stripWorkingDirectoryToolPackage(pkg) {
   return changed
 }
 
-async function writeIfChanged(path, before, after) {
+async function writeIfChanged(path, before, after, notes) {
   if (before === after) return false
-  await writeFile(path, after)
+  const placed = await writeReplacing(path, after)
+  if (!placed.ok) {
+    notes?.push({ rel: path, nlink: placed.nlink, skipped: true, warning: placed.warning })
+    return false
+  }
+  if (placed.released) notes?.push({ rel: path, nlink: placed.nlink, released: true })
   return true
 }
 
@@ -76,7 +82,7 @@ async function writeIfChanged(path, before, after) {
  * Make a restored home load on dsh 0.2.2-rc.3 and later. Bytes of session
  * logs, header.cwd, and storages/workspace.json are not rewritten.
  */
-export async function stripRemovedWorkingDirectoryTool(dshHome) {
+export async function stripRemovedWorkingDirectoryTool(dshHome, notes) {
   const changed = []
   const patches = [join(dshHome, 'cordis.patch.yml')]
   const packages = []
@@ -98,7 +104,7 @@ export async function stripRemovedWorkingDirectoryTool(dshHome) {
       continue
     }
     const stripped = stripWorkingDirectoryToolYaml(before)
-    if (await writeIfChanged(path, before, stripped.text)) changed.push(path)
+    if (await writeIfChanged(path, before, stripped.text, notes)) changed.push(path)
   }
   for (const path of packages) {
     let before
@@ -115,7 +121,7 @@ export async function stripRemovedWorkingDirectoryTool(dshHome) {
     }
     if (!stripWorkingDirectoryToolPackage(pkg)) continue
     const after = `${JSON.stringify(pkg, null, 2)}\n`
-    if (await writeIfChanged(path, before, after)) changed.push(path)
+    if (await writeIfChanged(path, before, after, notes)) changed.push(path)
   }
   return changed
 }

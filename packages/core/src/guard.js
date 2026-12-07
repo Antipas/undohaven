@@ -2,11 +2,14 @@ import { createHash } from 'node:crypto'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { HouhuiError } from './errors.js'
+import { writeReplacing } from './safe-write.js'
+import { FRAMEWORK_EVENT_TYPES } from './event-types.js'
 import { applyDisabledFlags } from './plugins.js'
 import { escapesTree } from './scan.js'
 
 const PRE_STEP = /pre-step/
 const SURFACE_APPEND = /append\s*\(\s*(['"`])(user\/message|assistant\/message|developer\/message|tool\/result)\1/
+const SESSION_APPEND = /(?:session|sessions)\.append\s*\(\s*(['"`])([^'"`]+)\1/g
 const SOURCE_EXT = /\.(?:[cm]?js|jsx|ts|tsx|mjs)$/i
 const RISK_FILES = 200
 const RISK_BYTES = 256 * 1024
@@ -46,12 +49,56 @@ export function sessionBreakHits(source, file = 'plugin') {
   return hits
 }
 
-async function collectSessionBreakHits(dir) {
+/**
+ * A plugin that session.append()s a type outside the framework vocabulary
+ * makes validateStoredEvents reject the whole log. `ignorable: true` is the
+ * host's own escape and is not flagged. A red hit blocks install.
+ */
+export function foreignEventHits(source, file = 'plugin') {
+  const text = String(source || '')
+  const hits = []
+  const seen = new Set()
+  const re = new RegExp(SESSION_APPEND.source, 'g')
+  let match
+  while ((match = re.exec(text))) {
+    const quote = match[1]
+    const raw = match[2]
+    const dynamic = quote === '`' && raw.includes('${')
+    const type = dynamic ? '*' : raw
+    if (!dynamic && FRAMEWORK_EVENT_TYPES.has(type)) continue
+    let depth = 0
+    let started = false
+    let end = Math.min(text.length, match.index + 500)
+    for (let i = match.index; i < end; i += 1) {
+      const ch = text[i]
+      if (ch === '(') {
+        depth += 1
+        started = true
+      } else if (ch === ')') {
+        depth -= 1
+        if (started && depth === 0) {
+          end = i
+          break
+        }
+      }
+    }
+    const tail = text.slice(match.index, end)
+    if (!dynamic && /ignorable\s*:\s*true/.test(tail)) continue
+    const line = text.slice(0, match.index).split('\n').length
+    const key = `${line}:${type}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    hits.push({ file, line, pattern: 'foreign-event-append', type, dynamic })
+  }
+  return hits
+}
+
+async function collectPluginRisks(dir) {
   const hits = []
   let seen = 0
   let incomplete = false
   async function walk(current) {
-    if (incomplete || hits.length) return
+    if (incomplete) return
     let entries = []
     try {
       entries = await readdir(current, { withFileTypes: true })
@@ -59,7 +106,6 @@ async function collectSessionBreakHits(dir) {
       return
     }
     for (const entry of entries) {
-      if (hits.length) return
       if (entry.name === 'node_modules' || entry.name === '.git') continue
       if (entry.isSymbolicLink()) continue
       const abs = join(current, entry.name)
@@ -84,35 +130,79 @@ async function collectSessionBreakHits(dir) {
         incomplete = true
         continue
       }
-      hits.push(...sessionBreakHits(buf.toString('utf8'), abs))
+      const text = buf.toString('utf8')
+      hits.push(...sessionBreakHits(text, abs))
+      hits.push(...foreignEventHits(text, abs))
     }
   }
   await walk(dir)
   return { hits, incomplete }
 }
 
+export async function foreignTypeOwners(plugins) {
+  const owners = new Map()
+  for (const plugin of plugins || []) {
+    if (!plugin || !plugin.dir || !plugin.name) continue
+    let found
+    try {
+      found = await collectPluginRisks(plugin.dir)
+    } catch {
+      continue
+    }
+    for (const hit of found.hits) {
+      if (hit.pattern !== 'foreign-event-append' || !hit.type || hit.type === '*') continue
+      const list = owners.get(hit.type) || []
+      if (!list.includes(plugin.name)) list.push(plugin.name)
+      owners.set(hit.type, list)
+    }
+  }
+  return owners
+}
+
+function preflightCopy(hits, incomplete) {
+  const block = hits.length > 0
+  const patterns = [...new Set(hits.map((hit) => hit.pattern))]
+  const red = patterns.includes('foreign-event-append')
+  const surface = patterns.includes('pre-step-surface-append')
+  const types = [...new Set(hits.filter((hit) => hit.pattern === 'foreign-event-append').map((hit) => hit.type || '*'))]
+  const listed = types.join(', ')
+  let zh
+  let en
+  if (red && surface) {
+    zh = `红：这个插件会追加框架之外的事件类型（${listed}），也会在新会话的第一轮把 surface 写坏。安装已拦截。`
+    en = `Red: this plugin appends an event type outside the framework (${listed}) and may break a new session on the first turn. Install is blocked.`
+  } else if (red) {
+    zh = `红：这个插件会追加框架之外的事件类型（${listed}）。会话会在 validateStoredEvents 整份打不开。安装已拦截。`
+    en = `Red: this plugin appends an event type outside the framework (${listed}). The session then fails validateStoredEvents and will not open. Install is blocked.`
+  } else if (surface) {
+    zh = '这个插件可能在新会话的第一轮把 surface 写坏。安装已拦截。'
+    en = 'This plugin may break a new session on the first turn by appending a surface event from agent/pre-step. Install is blocked.'
+  } else if (incomplete) {
+    zh = '没有在已读的源码里看到这个写法，但包没有读完，不能当成安全。'
+    en = 'The checked files did not show that pattern, but the package was not read completely, so this is not a clean bill.'
+  } else {
+    zh = '没有看到会弄坏新会话的 pre-step surface 写入，也没有看到框架之外的事件类型。'
+    en = 'No session-breaking pre-step surface append was found, and no event type outside the framework was appended.'
+  }
+  return {
+    block,
+    level: red ? 'red' : (block ? 'block' : null),
+    incomplete: incomplete && !block,
+    pattern: surface ? 'pre-step-surface-append' : (red ? 'foreign-event-append' : null),
+    patterns,
+    types,
+    hits: hits.slice(0, 8),
+    zh,
+    en,
+  }
+}
+
 export async function preflightPlugin(dir) {
   if (!dir || typeof dir !== 'string') {
     throw new HouhuiError('need_plugin', '用法：undohaven guard preflight <插件目录>', 'Usage: undohaven guard preflight <plugin-dir>')
   }
-  const { hits, incomplete } = await collectSessionBreakHits(dir)
-  const block = hits.length > 0
-  return {
-    block,
-    incomplete: incomplete && !block,
-    pattern: block ? 'pre-step-surface-append' : null,
-    hits: hits.slice(0, 8),
-    zh: block
-      ? '这个插件可能在新会话的第一轮把 surface 写坏。安装已拦截。'
-      : incomplete
-        ? '没有在已读的源码里看到这个写法，但包没有读完，不能当成安全。'
-        : '没有看到会弄坏新会话的 pre-step surface 写入。',
-    en: block
-      ? 'This plugin may break a new session on the first turn by appending a surface event from agent/pre-step. Install is blocked.'
-      : incomplete
-        ? 'The checked files did not show that pattern, but the package was not read completely, so this is not a clean bill.'
-        : 'No session-breaking pre-step surface append was found.',
-  }
+  const { hits, incomplete } = await collectPluginRisks(dir)
+  return preflightCopy(hits, incomplete)
 }
 
 export const GUARD_SEED = [
@@ -311,7 +401,14 @@ export async function disableBlocked(dshHome, plugin) {
   }
   const next = applyDisabledFlags(text, [{ id: plugin.name, name: plugin.name, disabled: true }])
   await mkdir(join(dshHome, 'profiles', plugin.profile), { recursive: true })
-  await writeFile(patchPath, next.endsWith('\n') ? next : `${next}\n`)
+  const placed = await writeReplacing(patchPath, next.endsWith('\n') ? next : `${next}\n`)
+  if (!placed.ok) {
+    throw new HouhuiError(
+      'hard_link',
+      `没有改 cordis.patch.yml，它是硬链接（nlink ${placed.nlink}）。没有顺着链接改到别的文件。`,
+      placed.warning || 'Skipped a hard link.',
+    )
+  }
 }
 
 export async function scanGuard(opts) {
@@ -349,16 +446,31 @@ export async function scanGuard(opts) {
       if (opts.disable !== false) await disableBlocked(opts.dshHome, plugin)
     }
     let risk = null
+    let patterns = []
+    let level = null
     if (plugin.dir) {
       try {
-        const checked = await collectSessionBreakHits(plugin.dir)
-        if (checked.hits.length) risk = 'pre-step-surface-append'
+        const checked = await collectPluginRisks(plugin.dir)
+        patterns = [...new Set(checked.hits.map((hit) => hit.pattern))]
+        if (patterns.includes('pre-step-surface-append')) risk = 'pre-step-surface-append'
+        else if (patterns.length) risk = patterns[0]
+        if (patterns.includes('foreign-event-append')) level = 'red'
+        else if (risk) level = 'block'
       } catch {
         risk = null
+        patterns = []
+        level = null
       }
     }
     if (risk) {
-      sessionRisk.push({ name: plugin.name, version: plugin.version, profile: plugin.profile, pattern: risk })
+      sessionRisk.push({
+        name: plugin.name,
+        version: plugin.version,
+        profile: plugin.profile,
+        pattern: risk,
+        patterns,
+        level,
+      })
     }
     const history = Array.isArray(before?.history) ? before.history.slice() : []
     if (snapshotId && !history.some((item) => item.snapshotId === snapshotId)) {
