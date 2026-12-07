@@ -38,6 +38,11 @@ test('guard repair and undo route between v4 first aid and a repeated 400', asyn
   assert.equal(routeGuardUndo({ positionals: ['undo'], poisonAt: 10, sessionAt: 40 }), 'sessions')
   assert.equal(routeGuardUndo({ positionals: ['undo', '400'], poisonAt: 1, sessionAt: 99 }), 'poison')
   assert.equal(routeGuardUndo({ positionals: ['undo', 'sessions'], poisonAt: 99, sessionAt: 1 }), 'sessions')
+  assert.equal(routeGuardRepair({ positionals: ['repair', 'quarantine'], flags: { session: 'sess-a' } }).kind, 'quarantine')
+  assert.equal(routeGuardRepair({ positionals: ['repair'], flags: { session: 'sess-a', error: '422 missing field `role`' } }).kind, 'quarantine')
+  assert.equal(routeGuardRepair({ positionals: ['repair'], flags: { session: 'sess-a', error: '400 unexpected end of hex escape' } }).kind, 'poison')
+  assert.equal(routeGuardUndo({ positionals: ['undo', 'quarantine'] }), 'quarantine')
+  assert.equal(routeGuardUndo({ positionals: ['undo'], poisonAt: 10, sessionAt: 20, quarantineAt: 30 }), 'quarantine')
 
   const root = await mkdtemp(join(tmpdir(), 'hhy-route-'))
   const dsh = join(root, 'dsh')
@@ -51,7 +56,8 @@ test('guard repair and undo route between v4 first aid and a repeated 400', asyn
   assert.match(help.out, /guard preflight <plugin-dir>/)
   assert.match(help.out, /guard repair \[--session <id>\]/)
   assert.match(help.out, /guard repair 400 --session <id>/)
-  assert.match(help.out, /guard undo \[400\|sessions\]/)
+  assert.match(help.out, /guard undo \[400\|sessions\|quarantine\]/)
+  assert.match(help.out, /guard repair quarantine --session <id>/)
 
   const bare = await run(argv('guard', 'repair'))
   assert.equal(bare.code, 4)

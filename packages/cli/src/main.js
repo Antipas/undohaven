@@ -60,6 +60,9 @@ import {
   inspectSessionHome,
   repairBrokenSessions,
   undoBrokenSessionRepair,
+  quarantinePoisonSessions,
+  listPatchBackups,
+  scanRenamedConfig,
   prepareGuardUpdate,
   resumeAfterGuardUpdate,
   rotatePassphrase,
@@ -718,9 +721,14 @@ async function cmdMigrate(ctx, flags) {
   return 0
 }
 
+function formatRenamed(hit) {
+  return `${hit.phase}  ${hit.file || hit.profile || ''}  ${hit.key} -> ${hit.replacement}  ${hit.path}`
+}
+
 async function cmdUpgrade(ctx, flags, positionals) {
   const version = positionals[0] || flags.version
   if (!version || version === true) throw new HouhuiError('need_version', '用法：undohaven upgrade <version>', 'Usage: undohaven upgrade <version>')
+  const before = await scanRenamedConfig(ctx.dshHome, { version: String(version), phase: 'before-upgrade' })
   const { cloud } = await cloudFor(ctx)
   const snap = await upgradeRuntime(String(version), {
     dataDir: ctx.dataDir,
@@ -730,7 +738,19 @@ async function cmdUpgrade(ctx, flags, positionals) {
     env: ctx.env,
     stdio: ctx.json ? 'pipe' : 'inherit',
   })
-  emit(ctx, { text: bi(`升级前快照 ${snap.id}，开始安装 ${version}`, `Pre-upgrade snapshot ${snap.id}; installing ${version}`), ok: true, id: snap.id, version })
+  const after = await scanRenamedConfig(ctx.dshHome, { version: String(version), phase: 'after-upgrade' })
+  const lines = [
+    bi(`升级前快照 ${snap.id}，开始安装 ${version}`, `Pre-upgrade snapshot ${snap.id}; installing ${version}`),
+    ...before.map((hit) => formatRenamed(hit)),
+    ...after.map((hit) => formatRenamed(hit)),
+  ]
+  if (before.length || after.length) {
+    lines.push(bi(
+      '这些旧配置键会被新版本静默忽略。上面只写了键名，没有写值。',
+      'These old config keys are ignored by the new version, with no warning. Only the key names are listed, not the values.',
+    ))
+  }
+  emit(ctx, { text: lines.join('\n'), ok: true, id: snap.id, version, renamed: { before, after } })
   return 0
 }
 
@@ -1027,10 +1047,13 @@ function formatSessionFinding(item) {
 }
 
 async function cmdSessionExam(ctx, flags, from) {
+  const errors = flags.error ? (Array.isArray(flags.error) ? flags.error : [flags.error]).filter((item) => typeof item === 'string') : []
   const report = await inspectSessionHome(ctx.dshHome, {
     env: ctx.env,
     sessionId: typeof flags.session === 'string' ? flags.session : undefined,
+    errors,
   })
+  const poison = report.findings.filter((item) => item.code === 'missing-role' || item.code === 'tool-addition' || item.code === 'content-risk')
   const lines = [
     bi(
       `会话体检 ${ctx.dshHome}（只读）。${report.affected} / ${report.sessions} 份 v4 会话有问题。`,
@@ -1039,6 +1062,12 @@ async function cmdSessionExam(ctx, flags, from) {
     ...report.byPlugin.map((item) => `plugin ${item.plugin}  ${item.sourceKind}  sessions ${item.sessions.length}`),
     ...report.findings.map((item) => formatSessionFinding(item)),
   ]
+  if (poison.length) {
+    lines.push(bi(
+      '坏消息只报告是哪一条、哪一类错误。确认后 Pro 才能隔离：undohaven guard repair quarantine --session <id> --yes。替换工具结果会改变模型看到的内容。',
+      'Poison findings name the event and the error class only. After you confirm, Pro can quarantine: undohaven guard repair quarantine --session <id> --yes. Replacing a tool result changes what the model sees.',
+    ))
+  }
   if (from === 'rescue') {
     lines.push(bi(
       '这是只读体检。Pro 修复：undohaven guard repair。安装前拦截：undohaven guard preflight <插件目录>。',
@@ -1058,18 +1087,78 @@ async function undoJournalTimes(dataDir) {
     poisonAt = 0
   }
   let sessionAt = 0
+  let quarantineAt = 0
   try {
     const body = JSON.parse(await readFile(join(dataDir, 'session-repair-undo.json'), 'utf8'))
-    const pending = [...(body?.repairs || [])].reverse().find((item) => item && item.undone !== true && item.snapshotId)
+    const repairs = body?.repairs || []
+    const pending = [...repairs].reverse().find((item) => item && item.undone !== true && item.snapshotId && item.kind !== 'quarantine')
     if (pending) sessionAt = Date.parse(pending.at) || 0
+    const quarantine = [...repairs].reverse().find((item) => item && item.undone !== true && item.snapshotId && item.kind === 'quarantine')
+    if (quarantine) quarantineAt = Date.parse(quarantine.at) || 0
   } catch {
     sessionAt = 0
+    quarantineAt = 0
   }
-  return { poisonAt, sessionAt }
+  return { poisonAt, sessionAt, quarantineAt }
+}
+
+function confirmFlag(flags) {
+  return flags.yes === true || flags.yes === 'true' || flags.confirm === true || flags.confirm === 'true'
 }
 
 async function cmdGuardRepair(ctx, flags, positionals, tier) {
   const route = routeGuardRepair({ positionals, flags })
+  if (route.kind === 'quarantine') {
+    if (!route.sessionId) {
+      throw new HouhuiError('need_session', '用法：undohaven guard repair quarantine --session <id> [--error <原文>] --yes', 'Usage: undohaven guard repair quarantine --session <id> [--error <text>] --yes')
+    }
+    const errors = flags.error ? (Array.isArray(flags.error) ? flags.error : [flags.error]) : []
+    for (const error of errors) {
+      if (typeof error !== 'string') continue
+      await noteSessionFault(ctx.dataDir, { sessionId: route.sessionId, error })
+    }
+    let dek = null
+    if (tier === 'pro') dek = (await loadDek(ctx.dataDir)).dek
+    const result = await quarantinePoisonSessions({
+      tier,
+      confirm: confirmFlag(flags),
+      force: flags.force === true || flags.force === 'true',
+      dataDir: ctx.dataDir,
+      dshHome: ctx.dshHome,
+      agentsHome: ctx.agentsHome,
+      dek,
+      env: ctx.env,
+      sessionId: route.sessionId,
+    })
+    const suspects = (result.suspects || []).map((item) => `suspect ${item.name}@${item.version} ${item.calls.join(',')} ${item.missingIdentity ? 'missing-role' : 'inbox'}`)
+    const text = result.needsConfirm
+      ? bi(
+        `还没有改会话。确认后才会隔离：undohaven guard repair quarantine --session ${result.sessionId} --yes。${result.modelNote ? result.modelNote.zh : ''}`,
+        `The session was not changed. Quarantine runs only after you confirm: undohaven guard repair quarantine --session ${result.sessionId} --yes. ${result.modelNote ? result.modelNote.en : ''}`,
+      )
+      : result.repaired
+        ? bi(
+          `已先加密留底 ${result.snapshotId}，再隔离会话 ${result.sessionId}（${(result.files || []).flatMap((file) => file.actions || []).join(', ')}）。宿主 restore 已通过。原文件留在 .corrupt。撤销：undohaven guard undo quarantine。${result.modelNote ? result.modelNote.zh : ''}${result.writeSideGuard ? result.writeSideGuard.zh : ''}`,
+          `Encrypted snapshot ${result.snapshotId} was taken before quarantining session ${result.sessionId} (${(result.files || []).flatMap((file) => file.actions || []).join(', ')}). The host restore accepted it. The original is kept as .corrupt. Undo: undohaven guard undo quarantine. ${result.modelNote ? result.modelNote.en : ''}${result.writeSideGuard ? result.writeSideGuard.en : ''}`,
+        )
+        : result.rolledBack
+          ? bi(
+            `宿主会话恢复没有通过（${result.verifyError || result.code}）。已退回加密快照 ${result.snapshotId}。`,
+            `The host session restore did not accept the quarantine (${result.verifyError || result.code}). Rolled back to encrypted snapshot ${result.snapshotId}.`,
+          )
+          : bi(
+            result.needsRepeat
+              ? '同一个位置的这类错误还没重复出现。会话没有改。再记一次，或加上 --force。'
+              : '没有可以隔离的坏消息。',
+            result.needsRepeat
+              ? 'This error class has not repeated at the same spot. The session was not changed. Note it once more, or pass --force.'
+              : 'No poison message can be quarantined.',
+          )
+    emit(ctx, { text: [text, ...suspects].filter(Boolean).join('\n'), route: 'quarantine', ...result, tier })
+    if (result.needsConfirm) return 2
+    if (result.repaired) return 0
+    return 1
+  }
   if (route.kind === 'poison') {
     if (!route.sessionId) {
       throw new HouhuiError('need_session', '用法：undohaven guard repair 400 --session <id> [--error <400 原文>]', 'Usage: undohaven guard repair 400 --session <id> [--error <400 text>]')
@@ -1132,9 +1221,23 @@ async function cmdGuardUndo(ctx, positionals, tier) {
   if (!kind) {
     throw new HouhuiError(
       'nothing_to_undo',
-      '没有可撤销的会话修复。重复 400 用 undohaven guard undo 400。v4 急救用 undohaven guard undo sessions。',
-      'There is no session repair to undo. Repeated 400s use undohaven guard undo 400. v4 first aid uses undohaven guard undo sessions.',
+      '没有可撤销的会话修复。重复 400 用 undohaven guard undo 400。坏消息隔离用 undohaven guard undo quarantine。v4 急救用 undohaven guard undo sessions。',
+      'There is no session repair to undo. Repeated 400s use undohaven guard undo 400. Poison quarantine uses undohaven guard undo quarantine. v4 first aid uses undohaven guard undo sessions.',
     )
+  }
+  if (kind === 'quarantine') {
+    const dek = tier === 'pro' ? await ensureDek(ctx) : null
+    const result = await undoBrokenSessionRepair({
+      tier,
+      kind: 'quarantine',
+      dek,
+      dshHome: ctx.dshHome,
+      agentsHome: ctx.agentsHome,
+      dataDir: ctx.dataDir,
+      env: ctx.env,
+    })
+    emit(ctx, { text: bi(result.zh, result.en), route: 'quarantine', ...result })
+    return 0
   }
   if (kind === 'poison') {
     const dek = await ensureDek(ctx)
@@ -1236,6 +1339,7 @@ async function cmdGuard(ctx, flags, positionals) {
     const result = await preflightPlugin(dir, { platform: process.platform, hostVersion: shipped.version })
     emit(ctx, { text: bi(result.zh, result.en), ...result })
     if (result.block) return 1
+    if (result.inboxFlag) return 3
     if (result.warn || result.incomplete) return 2
     return 0
   }
@@ -1270,11 +1374,23 @@ async function cmdGuard(ctx, flags, positionals) {
       throw new HouhuiError('need_error', '用法：undohaven guard fault --session <id> --error <400 原文>', 'Usage: undohaven guard fault --session <id> --error <400 text>')
     }
     const report = await noteSessionFault(ctx.dataDir, { sessionId, error })
+    const exam = await inspectSessionHome(ctx.dshHome, { env: ctx.env, sessionId, errors: [error] }).catch(() => null)
+    const hit = exam?.findings?.find((item) => item.code === 'missing-role' || item.code === 'tool-addition' || item.code === 'content-risk')
+    const where = hit ? `${hit.code} seq ${hit.seq ?? '-'} ${hit.type || '-'}` : report.sample?.kind || '400'
+    const quarantine = hit && (hit.code === 'missing-role' || hit.code === 'tool-addition' || hit.code === 'content-risk')
     emit(ctx, {
-      text: report.poisoned
-        ? bi(`同一个位置已经连续 ${report.count} 次 400。可以 undohaven guard repair 400 --session ${sessionId}`, `The same spot has returned 400, ${report.count} times in a row. You can run undohaven guard repair 400 --session ${sessionId}`)
-        : bi('已记下这次 400。同一个位置再出现一次，就可以修复。', 'Noted this 400. One more at the same spot and it can be repaired.'),
+      text: quarantine
+        ? bi(
+          `坏消息 ${where}。免费版只报告。确认后 Pro：undohaven guard repair quarantine --session ${sessionId} --yes。替换工具结果会改变模型看到的内容。`,
+          `Poison message ${where}. The free tier only reports it. After you confirm, Pro: undohaven guard repair quarantine --session ${sessionId} --yes. Replacing a tool result changes what the model sees.`,
+        )
+        : report.poisoned
+          ? bi(`同一个位置已经连续 ${report.count} 次 400。可以 undohaven guard repair 400 --session ${sessionId}`, `The same spot has returned 400, ${report.count} times in a row. You can run undohaven guard repair 400 --session ${sessionId}`)
+          : bi('已记下这次错误。同一个位置再出现一次，就可以修复。', 'Noted this error. One more at the same spot and it can be repaired.'),
       ...report,
+      class: hit?.code || report.sample?.kind || null,
+      seq: hit?.seq ?? null,
+      eventType: hit?.type || null,
       sample: undefined,
     })
     return 0
@@ -1282,13 +1398,21 @@ async function cmdGuard(ctx, flags, positionals) {
   if (action === 'config') {
     const found = await inspectWipedProfiles(ctx.dshHome)
     const versions = await listConfigVersions(ctx.dataDir)
-    const lines = []
+    const backups = await listPatchBackups(ctx.dshHome)
+    const lines = [
+      bi(
+        'cordis.patch.yml 的备份不显示内容，只有时间和有差异的键名。',
+        'cordis.patch.yml backups are not shown. Only the time and the names of differing keys.',
+      ),
+    ]
     if (found.prompt) lines.push(found.prompt.zh, found.prompt.en, found.prompt.command)
+    for (const row of backups) lines.push(`${row.at}  ${row.profile}/${row.name}  ${row.keys.join(', ') || '(no differing keys)'}`)
     for (const row of versions) lines.push(`${row.createdAt}  ${row.id}  ${(row.tags || []).join(',')}`)
     emit(ctx, {
-      text: lines.join('\n') || bi('没有设置版本，也没有被移走的 profile。', 'No config versions, and no profile was moved aside.'),
+      text: lines.join('\n'),
       wiped: found.profiles,
       prompt: found.prompt,
+      backups,
       versions,
     })
     return 0
@@ -1443,8 +1567,9 @@ function help() {
     'undohaven guard preflight <plugin-dir>',
     'undohaven guard repair [--session <id>]',
     'undohaven guard repair 400 --session <id> [--error <400 text>] [--force]',
-    'undohaven guard fault --session <id> --error <400 text>',
-    'undohaven guard undo [400|sessions]',
+    'undohaven guard repair quarantine --session <id> [--error <text>] --yes',
+    'undohaven guard fault --session <id> --error <text>',
+    'undohaven guard undo [400|sessions|quarantine]',
     'undohaven guard config',
     'undohaven guard config-restore --profile <name> [--item <id>] [--from bak|<snapshot>]',
     'undohaven guard update [--wait ms]',

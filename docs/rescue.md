@@ -70,7 +70,49 @@ A disable does not remove a hoisted package from disk. If the host still resolve
 
 `undohaven rescue sessions` and `undohaven guard sessions` are read-only. They do not start the host. A broken record that says `source.kind` is `plugin:<id>` is attributed to that plugin, and to the installed package when the id matches one.
 
-Pro repair is `undohaven guard repair`, then `undohaven guard undo` if you want the snapshot back. Before a plugin is installed, `undohaven guard preflight <plugin-dir>` blocks the `agent/pre-step` surface-append pattern, blocks an official plugin whose `dsh.bundle.platforms` do not include this host, and flags in red a plugin that appends an event type outside the framework vocabulary. The exam also names a `tool/result` written outside an open turn. Repair rewrites that row to `session/title`, keeping `seq` and `time`, under the same snapshot and `.corrupt` contract. A hard-linked path is unlinked before the write, or the write is skipped. `undohaven guard update` waits for idle and records in-flight turns before an update that restarts dsh. `undohaven guard resume` prompts to continue them. This is part of UndoHaven Pro / Guard, not a separate product and not a separate price.
+Pro repair is `undohaven guard repair`, then `undohaven guard undo` if you want the snapshot back. Before a plugin is installed, `undohaven guard preflight <plugin-dir>` blocks the `agent/pre-step` surface-append pattern, blocks an official plugin whose `dsh.bundle.platforms` do not include this host, and flags in red a plugin that appends an event type outside the framework vocabulary. The same check flags a plugin that calls `followup()`, `steer()`, `inject()`, or `send()` without `role` and `id`. It does not hard-block that inbox pattern. The exam also names a `tool/result` written outside an open turn. Repair rewrites that row to `session/title`, keeping `seq` and `time`, under the same snapshot and `.corrupt` contract. A hard-linked path is unlinked before the write, or the write is skipped. `undohaven guard update` waits for idle and records in-flight turns before an update that restarts dsh. `undohaven guard resume` prompts to continue them. This is part of UndoHaven Pro / Guard, not a separate product and not a separate price.
+
+## A persisted message with no role
+
+Report: [harness discussion 15005](https://github.com/deepseek-ai/deepseek-harness/discussions/15005)
+
+A plugin called the inbox API and left out `role` and `id`. The event was stored as a `user/message`. Every later turn failed at the same slot:
+
+```
+422 INVALID_REQUEST: messages[635]: missing field `role`
+```
+
+After a restart the session would not open: `stored session ... failed validation`.
+
+`undohaven guard sessions` names that event. It does not change the file. Pro `undohaven guard repair quarantine --session <id> --yes` encrypts a snapshot first, writes `role: "user"` and a fresh id, packs sequence numbers, and loads the file with the host's `restoreReleasedV4Artifact`. If that load fails, the snapshot is written back. `undohaven guard undo quarantine` writes it back later. The original bytes stay in the snapshot and in the `.corrupt` file beside the log.
+
+The same command lists recently installed plugins that call the inbox API. For writes that have not happened yet, Guard can point at `dsh plugin add github:argszero/dsh-message-shape-guard#v0.1.0`. UndoHaven does not include that plugin's code. A session that is already broken still needs this quarantine.
+
+## A tool-addition message with no content
+
+Report: [harness discussion 15024](https://github.com/deepseek-ai/deepseek-harness/discussions/15024)
+
+After a tool was added mid-session, the request carried a system message with `tools` and no `content`. Some OpenAI-compatible gateways answered:
+
+```
+HTTP 400 {"type":"upstream_error","code":"upstream_error"}
+```
+
+The same body with `content: ""` was accepted. Quarantine looks for an official reshape on the host session module (`reshapeToolAddition`, `toolAdditionContent`, or `TOOL_ADDITION_CONTENT`). The hosts in that report do not export one, so the message gets an empty content string. The tools array stays.
+
+## A web tool result the provider rejects
+
+Report: [harness discussion 15039](https://github.com/deepseek-ai/deepseek-harness/discussions/15039)
+
+`web_fetch` pulled a large page into a tool result. Every later turn was rejected:
+
+```
+Content Exists Risk
+```
+
+The wording is matched loosely, because providers change it. The same error at the same `messages[N]`, twice, marks that event. Quarantine does not run until you pass `--yes`. It replaces the tool result the model would see with a short note. The original text stays in the encrypted snapshot and the `.corrupt` file. It is not deleted from that copy. Replacing a tool result changes what the model sees.
+
+The free commands (`undohaven guard sessions`, `undohaven guard fault`, `undohaven rescue sessions`) only report which event and which class. Fix and rollback are Pro. This is not a separate product and not a separate price.
 
 ## A single zstd frame hides the session
 

@@ -136,6 +136,20 @@ Web and desktop clients move to React 19. `ui-slots`, `ui-primitives`, and `ui-d
 
 Doctor prints a hint when an installed plugin's `peerDependencies` or `engines.dsh` is an exact `0.2.2` pre-release pin, or when its source still mentions a tool executor or a slot DOM selector. The hint links the release. Doctor does not rewrite that plugin.
 
+## A renamed config key is ignored after an upgrade
+
+Report: [harness discussion 15031](https://github.com/deepseek-ai/deepseek-harness/discussions/15031)
+
+`@deepseek-ai/dsh-tool-subagent` used to read `modelSelectionSettings`. From 0.2.3-alpha.3 the host reads `modelSelection` and ignores the old name with no warning. The switch can still look on.
+
+`undohaven upgrade <version>` checks the profile before the install and again after it. `undohaven doctor` checks the installed version. A hit names the old key, the new key, and where it sits. The value is not printed.
+
+## MCP env and headers in the profile patch
+
+Report: [harness discussion 15025](https://github.com/deepseek-ai/deepseek-harness/discussions/15025)
+
+MCP `env` and `headers` are stored in plaintext in `cordis.patch.yml`. A restore list for `cordis.patch.yml.bak-*` shows the timestamp and the names of keys that differ. It does not show the file. The same rule covers logs, diffs, and telemetry. `undohaven guard config` is that list.
+
 ## What undo puts back
 
 Repair stores an encrypted copy of the profile directory, except `node_modules`, `.ignored`, and secret files (`.env`, credentials, and private keys). It also stores recent startup logs, the package directories of official packages a shadow repair may remove, and `storages/workspace.json` when a stale workspace id is removed. Undo writes those files back. Directories that repair deleted under `node_modules/.ignored` stay deleted. Copies moved under `.undohaven-aside/` stay there; undo puts the original files back beside them.

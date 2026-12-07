@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+The settings tab lists `cordis.patch.yml` backups by time and differing key names, and points at poison-message quarantine. Backup contents are not shown. No version bump in this change.
+
 ## 0.1.16
 
 Depends on undohaven-core 0.1.19.

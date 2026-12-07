@@ -9,7 +9,9 @@ import { atomicWrite } from './store.js'
 import { writeReplacing } from './safe-write.js'
 import { parseYaml } from './yaml.js'
 import { runProcess } from './proc.js'
+import { inspectRenamedConfigText } from './config-guard.js'
 import { inspectProfileCompat, inspectStartupLogs, rescueScan, shadowSnapshotFiles, runOfficialRemove, forceRemoveOfficialOverlay } from './doctor-compat.js'
+import { detectDshVersions } from './versions.js'
 import { isolateMissingWorkspaceIds } from './items.js'
 
 /**
@@ -493,7 +495,33 @@ async function inspectPackage(dshHome, profile, shipped) {
   return { findings, pkg, baks }
 }
 
-async function inspectPatch(dshHome, profile) {
+function renamedFindings(text, profile, version) {
+  return inspectRenamedConfigText(text, { version, phase: 'after-upgrade', profile }).map((hit) => finding({
+    level: 'warn',
+    code: 'renamed_config_key',
+    path: `profiles/${profile}/cordis.patch.yml`,
+    profile,
+    repairable: false,
+    url: hit.discussion,
+    detail: {
+      file: 'cordis.patch.yml',
+      key: hit.key,
+      replacement: hit.replacement,
+      keyPath: hit.path,
+      since: hit.since,
+      phase: hit.phase,
+      uncertain: hit.uncertain,
+    },
+    zh: hit.uncertain
+      ? `配置键 ${hit.key} 从 ${hit.since} 起改名为 ${hit.replacement}（${hit.path}）。新版本会静默忽略旧名字。这台机器没有读到 dsh 版本。值没有打印。`
+      : `配置键 ${hit.key} 从 ${hit.since} 起改名为 ${hit.replacement}（${hit.path}）。当前版本会静默忽略旧名字。值没有打印。`,
+    en: hit.uncertain
+      ? `Config key ${hit.key} was renamed to ${hit.replacement} in ${hit.since} (${hit.path}). Newer versions ignore the old name with no warning. This machine's dsh version was not readable. The value was not printed.`
+      : `Config key ${hit.key} was renamed to ${hit.replacement} in ${hit.since} (${hit.path}). This version ignores the old name with no warning. The value was not printed.`,
+  }))
+}
+
+async function inspectPatch(dshHome, profile, version) {
   const dir = join(dshHome, 'profiles', profile)
   const rel = `profiles/${profile}/cordis.patch.yml`
   const read = await readCapped(join(dir, 'cordis.patch.yml'))
@@ -561,8 +589,8 @@ async function inspectPatch(dshHome, profile) {
         path: rel,
         profile,
         detail: { file: 'cordis.patch.yml' },
-        zh: `cordis.patch.yml 无法解析：${error.message}`,
-        en: `cordis.patch.yml failed to parse: ${error.message}`,
+        zh: `cordis.patch.yml 无法解析${error.line ? `（第 ${error.line} 行）` : ''}。内容没有打印。`,
+        en: `cordis.patch.yml failed to parse${error.line ? ` (line ${error.line})` : ''}. The contents were not printed.`,
       }))
     }
     if (baks.length) {
@@ -573,10 +601,11 @@ async function inspectPatch(dshHome, profile) {
         profile,
         url: DOCTOR_LINKS.bak,
         detail: { file: 'cordis.patch.yml', bak: baks.at(-1) },
-        zh: `旁边还有 ${baks.at(-1)}。当前补丁不是空模板，这份备份先留着。`,
-        en: `${baks.at(-1)} is still beside a patch that is not an empty template. The backup is left in place.`,
+        zh: `旁边还有 ${baks.at(-1)}。当前补丁不是空模板，这份备份先留着。列表只给时间和有差异的键名，不显示内容。`,
+        en: `${baks.at(-1)} is still beside a patch that is not an empty template. The backup is left in place. The list shows the time and differing key names, not the contents.`,
       }))
     }
+    findings.push(...renamedFindings(text, profile, version))
   }
   return findings
 }
@@ -603,6 +632,7 @@ async function inspectTmp(dshHome, profile) {
  */
 export async function startupCheckup(dshHome, opts = {}) {
   const shipped = await readShippedRelease({ ...opts, env: opts.env || process.env })
+  const versions = await detectDshVersions({ dshHome, env: opts.env || process.env })
   const profiles = await listProfileNames(dshHome)
   const findings = []
   let sawBundle = false
@@ -610,7 +640,7 @@ export async function startupCheckup(dshHome, opts = {}) {
     const pkg = await inspectPackage(dshHome, profile, shipped)
     if (pkg.pkg && bundleNames(pkg.pkg).length) sawBundle = true
     findings.push(...pkg.findings)
-    findings.push(...await inspectPatch(dshHome, profile))
+    findings.push(...await inspectPatch(dshHome, profile, versions.dshVersion))
     findings.push(...await inspectTmp(dshHome, profile))
     findings.push(...await inspectProfileCompat(dshHome, profile, {
       shipped: shipped.version,

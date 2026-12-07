@@ -42,7 +42,46 @@ export const SESSION_FAULTS = [
     id: 'image-pad',
     discussion: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14369',
   },
+  {
+    id: 'missing-role',
+    discussion: 'https://github.com/deepseek-ai/deepseek-harness/discussions/15005',
+  },
+  {
+    id: 'tool-addition',
+    discussion: 'https://github.com/deepseek-ai/deepseek-harness/discussions/15024',
+  },
+  {
+    id: 'content-risk',
+    discussion: 'https://github.com/deepseek-ai/deepseek-harness/discussions/15039',
+  },
 ]
+
+const QUARANTINE_KINDS = new Set(['missing-role', 'tool-addition', 'content-risk'])
+
+/** Lenient on purpose: provider moderation wording changes between releases. */
+export function isContentRiskText(text) {
+  const raw = String(text || '')
+  return /content exists risk/i.test(raw)
+    || /content[\s_-]*risk/i.test(raw)
+    || /risk[\s_-]*content/i.test(raw)
+    || /input moderation/i.test(raw)
+    || /moderation (?:rejected|failed|blocked|block)/i.test(raw)
+    || /safety (?:rejection|filter|check failed)/i.test(raw)
+    || /policy violation/i.test(raw)
+    || /sensitive content/i.test(raw)
+    || /内容存在风险/.test(raw)
+    || /内容审核/.test(raw)
+    || /审核未通过/.test(raw)
+    || /存在风险/.test(raw)
+}
+
+export function isMissingRoleText(text) {
+  const raw = String(text || '')
+  if (/missing field [`'"]?role/i.test(raw)) return true
+  if (/lacks an identified message/i.test(raw)) return true
+  if (/failed validation/i.test(raw) && /session/i.test(raw)) return true
+  return false
+}
 
 function proRequired() {
   return new HouhuiError(
@@ -58,10 +97,15 @@ export function parseProviderError(text) {
   const indexMatch = /messages\[(\d+)\]/.exec(raw)
   const columnMatch = /column\s+(\d+)/i.exec(raw)
   let kind = 'unknown'
-  if (/unexpected end of hex escape/i.test(raw)) kind = 'lone-surrogate'
+  if (isMissingRoleText(raw)) kind = 'missing-role'
+  else if (isContentRiskText(raw)) kind = 'content-risk'
+  else if (/upstream_error/i.test(raw)) kind = 'tool-addition'
+  else if (/unexpected end of hex escape/i.test(raw)) kind = 'lone-surrogate'
   else if (/content field is a required field/i.test(raw)) kind = 'reasoning-only'
   else if (/image features and image tokens do not match/i.test(raw)) kind = 'image-pad'
-  const status = kind !== 'unknown' || /\b400\b/.test(raw) ? 400 : null
+  let status = null
+  if (kind === 'missing-role' || /\b422\b/.test(raw)) status = 422
+  else if (kind !== 'unknown' || /\b400\b/.test(raw)) status = 400
   const signature = raw
     .replace(/request_id:\s*\S+/gi, '')
     .replace(/\s+/g, ' ')
@@ -74,6 +118,12 @@ export function parseProviderError(text) {
     column: columnMatch ? Number(columnMatch[1]) : null,
     signature,
   }
+}
+
+function faultCounts(parsed) {
+  if (!parsed) return false
+  if (QUARANTINE_KINDS.has(parsed.kind)) return true
+  return parsed.status === 400
 }
 
 export function faultPlace(parsed) {
@@ -89,7 +139,7 @@ export function repeatedFault(samples) {
   const place = faultPlace(parsed.at(-1))
   let count = 0
   for (let i = parsed.length - 1; i >= 0; i -= 1) {
-    if (parsed[i].status !== 400 || faultPlace(parsed[i]) !== place) break
+    if (!faultCounts(parsed[i]) || faultPlace(parsed[i]) !== place) break
     count += 1
   }
   return { poisoned: count >= 2, count, place, sample: parsed.at(-1) }
@@ -208,6 +258,13 @@ function rollback(events, group) {
 
 export function repairEvents(events, errorText) {
   const parsed = typeof errorText === 'string' ? parseProviderError(errorText) : errorText
+  if (QUARANTINE_KINDS.has(parsed?.kind)) {
+    throw new HouhuiError(
+      'use_quarantine',
+      '这类坏消息要用 undohaven guard repair quarantine --session <id> --yes。不会自动删事件。',
+      'This poison message uses undohaven guard repair quarantine --session <id> --yes. Events are not deleted automatically.',
+    )
+  }
   const replay = indexReplay(events)
   const group = parsed.messageIndex == null ? null : replay[parsed.messageIndex] || null
   if (parsed.messageIndex != null && !group) throw cannotLocate(parsed)
@@ -342,7 +399,7 @@ export async function noteSessionFault(dataDir, { sessionId, error }) {
   return repeatedFault(list.map((item) => item.error))
 }
 
-async function loadFaultErrors(dataDir, sessionId) {
+export async function loadFaultErrors(dataDir, sessionId) {
   const store = await readFaultStore(dataDir)
   const list = store.sessions?.[sessionId]
   return Array.isArray(list) ? list.map((item) => item.error) : []

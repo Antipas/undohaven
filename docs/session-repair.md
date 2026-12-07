@@ -71,4 +71,6 @@ undohaven guard config-restore --profile desktop
 undohaven guard config-restore --profile desktop --item locale --from <snapshot>
 ```
 
-Same actions from the UndoHaven settings tab: the wipe prompt is shown there, and the repair commands are the same CLI commands. This is not a separate product and not a separate price. It is part of UndoHaven Pro / Guard.
+Same actions from the UndoHaven settings tab: the wipe prompt is shown there, and the repair commands are the same CLI commands. A `cordis.patch.yml.bak-*` list on that tab shows the time and the names of differing keys. It does not show the file. This is not a separate product and not a separate price. It is part of UndoHaven Pro / Guard.
+
+Poison messages (a missing `role`, a tool-addition with no content, a moderation rejection of a web tool result) are the quarantine command, not this 400 repair. See `docs/rescue.md`. The free exam names the event and the class. Pro `undohaven guard repair quarantine --session <id> --yes` is the write, after the same encrypted snapshot. If the host restore rejects the file, the snapshot is written back.

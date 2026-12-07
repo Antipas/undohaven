@@ -107,7 +107,7 @@ export async function doctor(dshHome, env = process.env) {
         }
       } catch (error) {
         const line = error instanceof YamlError ? error.line : 0
-        findings.push(finding('error', 'bad_patch_yml', file.rel, `补丁 YAML 无法解析${line ? `（第 ${line} 行）` : ''}：${error.message}`, `Patch YAML failed to parse${line ? ` (line ${line})` : ''}: ${error.message}`))
+        findings.push(finding('error', 'bad_patch_yml', file.rel, `补丁 YAML 无法解析${line ? `（第 ${line} 行）` : ''}。内容没有打印。`, `Patch YAML failed to parse${line ? ` (line ${line})` : ''}. The contents were not printed.`))
       }
     }
     if (file.rel.startsWith('storages/') && name.endsWith('.json') && !file.rel.includes('session_projcache/')) {

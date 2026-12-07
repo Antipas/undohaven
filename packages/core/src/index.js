@@ -128,12 +128,15 @@ export {
   declaredFromManifest,
   listPluginHistory,
   notePluginPoints,
+  inboxCallHits,
+  inboxShapeHits,
   foreignEventHits,
   foreignTypeOwners,
   preflightPlugin,
   rollbackGuard,
   scanGuard,
   sessionBreakHits,
+  suspectInboxPlugins,
 } from './guard.js'
 export { FRAMEWORK_EVENT_TYPES, isFrameworkEventType } from './event-types.js'
 export { releaseHardLink, writeReplacing } from './safe-write.js'
@@ -148,7 +151,9 @@ export {
   inspectSessionHome,
   loadSessionDocument,
   locateOfficialSessionRestore,
+  packEventSeqs,
   pluginCause,
+  quarantinePoisonSessions,
   repairBrokenSessions,
   undoBrokenSessionRepair,
 } from './session-repair.js'
@@ -159,6 +164,9 @@ export {
   faultPlace,
   findSessionLogs,
   indexReplay,
+  isContentRiskText,
+  isMissingRoleText,
+  loadFaultErrors,
   noteSessionFault,
   parseProviderError,
   repairEvents,
@@ -166,6 +174,29 @@ export {
   repeatedFault,
   undoSessionRepair,
 } from './poison-repair.js'
+export {
+  MODEL_VISIBLE_NOTE,
+  POISON_LINKS,
+  WRITE_SIDE_GUARD,
+  framePoisonSession,
+  isContentLessToolAddition,
+  isExternalContentTool,
+  lacksMessageIdentity,
+  planPoisonRepair,
+  presentPoisonFinding,
+  resolveToolAdditionContent,
+  sessionPoisonHits,
+  v4FramingOk,
+} from './poison-quarantine.js'
+export {
+  PATCH_SENSITIVE_NOTE,
+  RENAMED_CONFIG_KEYS,
+  diffPatchKeyNames,
+  inspectRenamedConfigText,
+  listPatchBackups,
+  scanRenamedConfig,
+  versionAtLeast,
+} from './config-guard.js'
 export {
   routeGuardRepair,
   routeGuardUndo,

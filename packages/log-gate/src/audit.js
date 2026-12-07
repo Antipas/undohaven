@@ -19,6 +19,8 @@ export function readPatchPlugins(text) {
   let current = null
   let inConfig = false
   let inRules = false
+  let inSecret = false
+  let secretIndent = 0
   for (const raw of String(text || '').split(/\r?\n/)) {
     const line = raw.replace(/\t/g, '  ')
     if (/^\s*#/.test(line) || !line.trim()) continue
@@ -28,6 +30,7 @@ export function readPatchPlugins(text) {
       plugins.push(current)
       inConfig = false
       inRules = false
+      inSecret = false
       continue
     }
     if (!current) continue
@@ -35,9 +38,22 @@ export function readPatchPlugins(text) {
     if (/^\s+config:\s*$/.test(line)) {
       inConfig = true
       inRules = false
+      inSecret = false
       continue
     }
     if (!inConfig) continue
+    if (/^\s+(?:env|headers):\s+\S/.test(line)) continue
+    if (/^\s+(?:env|headers):\s*$/.test(line)) {
+      inSecret = true
+      secretIndent = line.match(/^\s*/)[0].length
+      inRules = false
+      continue
+    }
+    if (inSecret) {
+      const indent = line.match(/^\s*/)[0].length
+      if (indent > secretIndent) continue
+      inSecret = false
+    }
     if (/^\S/.test(line) || /^- /.test(line)) {
       inConfig = false
       inRules = false

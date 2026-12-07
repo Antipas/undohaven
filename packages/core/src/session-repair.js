@@ -9,6 +9,17 @@ import { retainSessionId } from './items.js'
 import { assertDshStopped } from './lock.js'
 import { isSessionFile } from './scan.js'
 import { inspectZstd, isZstd } from './session.js'
+import {
+  MODEL_VISIBLE_NOTE,
+  WRITE_SIDE_GUARD,
+  framePoisonSession,
+  planPoisonRepair,
+  presentPoisonFinding,
+  resolveToolAdditionContent,
+  sessionPoisonHits,
+  v4FramingOk,
+} from './poison-quarantine.js'
+import { loadFaultErrors } from './poison-repair.js'
 import { preserveThenReplace, writeReplacing } from './safe-write.js'
 import { atomicWrite } from './store.js'
 
@@ -41,6 +52,9 @@ export const SESSION_REPAIR_LINKS = Object.freeze({
   empty_turn_end: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14770',
   empty_tool_call: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14728',
   string_splice: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14770',
+  'missing-role': 'https://github.com/deepseek-ai/deepseek-harness/discussions/15005',
+  'tool-addition': 'https://github.com/deepseek-ai/deepseek-harness/discussions/15024',
+  'content-risk': 'https://github.com/deepseek-ai/deepseek-harness/discussions/15039',
   zstd_single_frame: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14857',
   outside_turn: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14812',
   foreign_event: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14798',
@@ -202,6 +216,21 @@ export function examEvents(events, meta) {
       code: 'unprotected_head',
       repairable: racing.length > 0 && anchor != null,
     }))
+  }
+  for (const hit of sessionPoisonHits(events, { errors: meta.errors, error: meta.error }).hits) {
+    const row = finding({
+      ...meta,
+      event: hit.event || { seq: hit.seq, type: hit.type },
+      sourceKind: hit.sourceKind,
+      installed,
+      code: hit.code,
+      repairable: hit.repairable,
+    })
+    row.messageIndex = hit.messageIndex
+    row.poisoned = hit.poisoned
+    row.structural = hit.structural
+    row.chars = hit.chars
+    out.push(row)
   }
   return out
 }
@@ -426,7 +455,14 @@ export async function inspectSessionHome(dshHome, opts = {}) {
     const records = recordsFrom(loaded)
     const framed = frameFinding(file, loaded, records, baks)
     if (framed) findings.push(framed)
-    const mine = examEvents(eventsOf(records), { sessionId: file.sessionId, rel: file.rel, installed, typeOwners })
+    const mine = examEvents(eventsOf(records), {
+      sessionId: file.sessionId,
+      rel: file.rel,
+      installed,
+      typeOwners,
+      errors: opts.errors,
+      error: opts.error,
+    })
     findings.push(...mine)
     sessions.push({ sessionId: file.sessionId, rel: file.rel, findings: mine.length })
   }
@@ -475,6 +511,23 @@ function rewriteRefs(value, map, depth) {
   return changed
 }
 
+export function packEventSeqs(records) {
+  const seqEvents = records.filter((record) => record.role === 'event')
+  const map = new Map()
+  seqEvents.forEach((record, index) => {
+    const old = record.event.seq
+    if (typeof old === 'number') map.set(old, index)
+    if (old !== index) {
+      record.event.seq = index
+      record.changed = true
+    }
+  })
+  for (const record of seqEvents) {
+    if (rewriteRefs(record.event, map, 0)) record.changed = true
+  }
+  return records
+}
+
 function planRecords(records, loaded) {
   const events = records.filter((record) => record.role === 'event')
   const anchor = events.find((record) => surfaceAppend(record.event) && record.event.type === 'system/message')
@@ -496,19 +549,10 @@ function planRecords(records, loaded) {
     next.splice(at + 1, 0, ...moving)
     actions.push('unprotected_head')
   }
+  packEventSeqs(next)
   const seqEvents = next.filter((record) => record.role === 'event')
-  const map = new Map()
-  seqEvents.forEach((record, index) => {
-    const old = record.event.seq
-    if (typeof old === 'number') map.set(old, index)
-    if (old !== index) {
-      record.event.seq = index
-      record.changed = true
-    }
-  })
   let turnOpen = false
   for (const record of seqEvents) {
-    if (rewriteRefs(record.event, map, 0)) record.changed = true
     const event = record.event
     if (event.type === 'turn/start') {
       turnOpen = true
@@ -524,9 +568,9 @@ function planRecords(records, loaded) {
       continue
     }
     if (event.type === 'tool/result' && !turnOpen) {
-      const next = { type: 'session/title', seq: event.seq, data: { messageSeqs: [] } }
-      if (event.time != null) next.time = event.time
-      record.event = next
+      const title = { type: 'session/title', seq: event.seq, data: { messageSeqs: [] } }
+      if (event.time != null) title.time = event.time
+      record.event = title
       record.changed = true
       if (!actions.includes('outside_turn')) actions.push('outside_turn')
     }
@@ -592,7 +636,7 @@ async function importRestore(file) {
   const mod = await import(pathToFileURL(entry).href)
   const restore = mod.restoreReleasedV4Artifact
   if (typeof restore !== 'function') return null
-  return { restore, via: entry }
+  return { restore, via: entry, mod }
 }
 
 const PACKAGE_RELS = [
@@ -622,7 +666,9 @@ async function officialCandidates(opts) {
 }
 
 export async function locateOfficialSessionRestore(opts = {}) {
-  if (typeof opts.officialRestore === 'function') return { restore: opts.officialRestore, via: 'option' }
+  if (typeof opts.officialRestore === 'function') {
+    return { restore: opts.officialRestore, via: 'option', mod: opts.officialExports || null }
+  }
   for (const file of await officialCandidates(opts)) {
     try {
       const loaded = await importRestore(file)
@@ -634,7 +680,7 @@ export async function locateOfficialSessionRestore(opts = {}) {
   try {
     const mod = await import(OFFICIAL_NAME)
     if (typeof mod.restoreReleasedV4Artifact === 'function') {
-      return { restore: mod.restoreReleasedV4Artifact, via: OFFICIAL_NAME }
+      return { restore: mod.restoreReleasedV4Artifact, via: OFFICIAL_NAME, mod }
     }
   } catch {
     /* the host package is not installed next to this tool */
@@ -788,6 +834,31 @@ export async function repairBrokenSessions(opts) {
       byPlugin: groupCauses(findings),
     }
   }
+  return commitSessionEdits(opts, plans, {
+    findings,
+    byPlugin: groupCauses(findings),
+    journalKind: 'sessions',
+    undoCommand: 'undohaven guard undo',
+  })
+}
+
+export async function commitSessionEdits(opts, plans, extra = {}) {
+  const findings = extra.findings || []
+  const byPlugin = extra.byPlugin || groupCauses(findings)
+  if (!plans.length) {
+    return {
+      ok: true,
+      repaired: false,
+      rolledBack: false,
+      tier: 'pro',
+      snapshotId: null,
+      verified: null,
+      verifyError: null,
+      files: [],
+      findings,
+      byPlugin,
+    }
+  }
   if (!opts.dek) {
     throw new HouhuiError('no_keys', '修复前要先有本地密钥，才能加密留底。', 'Repair needs local keys so the snapshot can be encrypted.')
   }
@@ -802,7 +873,7 @@ export async function repairBrokenSessions(opts) {
     cloud: null,
     includeCredentials: false,
     kind: 'pre-repair',
-    tags: ['guard', 'session-repair', 'pre-repair'],
+    tags: extra.tags || ['guard', 'session-repair', 'pre-repair'],
     select: (file) => file.root === 'dsh' && (
       file.rel === 'storages/workspace.json'
       || (file.rel.startsWith('sessions/') && file.rel.split('/').some((part) => ids.has(part)))
@@ -813,8 +884,8 @@ export async function repairBrokenSessions(opts) {
   const committed = []
   try {
     for (const file of plans) {
-      const bytes = encodeFrames(file.loaded, file.plan.records)
-      if (file.plan.actions.includes('reframe_header') && !headerFrameOk(bytes)) {
+      const bytes = Buffer.isBuffer(file.bytes) ? file.bytes : encodeFrames(file.loaded, file.plan.records)
+      if (!Buffer.isBuffer(file.bytes) && file.plan.actions.includes('reframe_header') && !headerFrameOk(bytes)) {
         throw new Error(ZSTD_FRAME_QUOTE)
       }
       const corrupt = `${file.abs}.corrupt-${stamp}`
@@ -827,7 +898,7 @@ export async function repairBrokenSessions(opts) {
       const kept = await preserveThenReplace(file.abs, bytes, mode || 0o600, corrupt)
       committed.push({ ...file, corrupt: kept.corrupt, bytes, hardLink: kept.released === true })
     }
-    const located = await locateOfficialSessionRestore(opts)
+    const located = extra.located || await locateOfficialSessionRestore(opts)
     if (!located) {
       const error = new Error('official session restore was not found')
       error.code = 'official_restore_missing'
@@ -842,6 +913,7 @@ export async function repairBrokenSessions(opts) {
       snapshotId: snapshot.id,
       at: new Date(opts.now || Date.now()).toISOString(),
       sessionIds: [...ids],
+      kind: extra.journalKind || 'sessions',
       files: committed.map((file) => ({ rel: file.rel, corrupt: file.corrupt, actions: file.plan.actions })),
       workspace: listing.changed,
       undone: false,
@@ -862,9 +934,9 @@ export async function repairBrokenSessions(opts) {
         actions: file.plan.actions,
       })),
       findings,
-      byPlugin: groupCauses(findings),
+      byPlugin,
       workspace: listing,
-      undoCommand: 'undohaven guard undo',
+      undoCommand: extra.undoCommand || 'undohaven guard undo',
     }
   } catch (error) {
     await rollbackSessions(opts, snapshot.id, [...ids], committed)
@@ -884,9 +956,142 @@ export async function repairBrokenSessions(opts) {
         actions: file.plan.actions,
       })),
       findings,
-      byPlugin: groupCauses(findings),
+      byPlugin,
     }
   }
+}
+
+function poisonPreview(file, hits) {
+  return hits.map((hit) => {
+    const cause = hit.sourceKind ? pluginCause(hit.sourceKind, []) : null
+    return presentPoisonFinding(hit, {
+      sessionId: file.sessionId,
+      rel: file.rel,
+      plugin: cause?.plugin || null,
+    })
+  })
+}
+
+/**
+ * Pro quarantine. Free callers get the diagnosis from `inspectSessionHome`.
+ * Nothing is written until `confirm` is set. The snapshot, host restore,
+ * and one-step rollback are `commitSessionEdits`.
+ */
+export async function quarantinePoisonSessions(opts) {
+  if (opts.tier !== 'pro') throw proRequired()
+  if (!opts.sessionId) {
+    throw new HouhuiError('need_session', '用法：undohaven guard repair quarantine --session <id> --yes', 'Usage: undohaven guard repair quarantine --session <id> --yes')
+  }
+  const files = (await listV4Sessions(opts.dshHome)).filter((file) => file.sessionId === opts.sessionId)
+  if (!files.length) {
+    throw new HouhuiError('no_session', '没有找到这个会话的日志', `No session log for ${opts.sessionId}`)
+  }
+  const samples = Array.isArray(opts.errors) ? opts.errors.map(String) : await loadFaultErrors(opts.dataDir, opts.sessionId)
+  const located = await locateOfficialSessionRestore(opts)
+  const shape = resolveToolAdditionContent(located?.mod)
+  const plans = []
+  const findings = []
+  let modelVisibleChanged = false
+  let skippedContentRisk = false
+  let needsRepeat = false
+  for (const file of files) {
+    const buf = await readFile(file.abs)
+    const loaded = loadLog(buf)
+    if (loaded.error) {
+      findings.push({ sessionId: file.sessionId, rel: file.rel, code: 'unreadable', repairable: false, seq: null, type: null, url: null, sourceKind: null, plugin: null })
+      continue
+    }
+    const records = recordsFrom(loaded)
+    if (records.some((record) => record.role === 'bad')) {
+      findings.push({ sessionId: file.sessionId, rel: file.rel, code: 'unreadable', repairable: false, seq: null, type: null, url: null, sourceKind: null, plugin: null })
+      continue
+    }
+    const header = headerOf(records)
+    const events = eventsOf(records)
+    const previewHits = sessionPoisonHits(events, { errors: samples }).hits
+    findings.push(...poisonPreview(file, previewHits))
+    if (!header) {
+      findings.push({ sessionId: file.sessionId, rel: file.rel, code: 'no_header', repairable: false, seq: null, type: null, url: null, sourceKind: null, plugin: null })
+      continue
+    }
+    const plan = planPoisonRepair(events, {
+      errors: samples,
+      force: opts.force === true || opts.force === 'true',
+      idFactory: opts.idFactory,
+      reshape: shape.reshape,
+      toolContent: shape.toolContent,
+    })
+    if (plan.skippedContentRisk) {
+      skippedContentRisk = true
+      needsRepeat = true
+    }
+    if (!plan.changed) continue
+    const packed = plan.events.map((event) => ({ role: 'event', event, changed: false }))
+    packEventSeqs(packed)
+    const bytes = framePoisonSession(header, plan.events, { zstd: !!loaded.zstd })
+    if (!v4FramingOk(bytes)) {
+      throw new HouhuiError('bad_framing', '写回的会话帧不合格，没有改文件。', 'The rewritten session framing was rejected before any file was changed.')
+    }
+    if (plan.modelVisibleChanged) modelVisibleChanged = true
+    plans.push({
+      ...file,
+      loaded,
+      bytes,
+      plan: { actions: plan.actions, records: packed },
+    })
+  }
+  const classes = [...new Set(findings.map((item) => item.code).filter((code) => code === 'missing-role' || code === 'tool-addition' || code === 'content-risk'))]
+  const base = {
+    sessionId: opts.sessionId,
+    findings,
+    classes,
+    toolAdditionVia: shape.via,
+    modelVisibleChanged,
+    modelNote: modelVisibleChanged || findings.some((item) => item.code === 'content-risk') ? MODEL_VISIBLE_NOTE : null,
+    writeSideGuard: classes.includes('missing-role') ? WRITE_SIDE_GUARD : null,
+    needsRepeat,
+  }
+  if (!opts.confirm) {
+    return {
+      ...base,
+      ok: true,
+      repaired: false,
+      rolledBack: false,
+      needsConfirm: plans.length > 0,
+      tier: 'pro',
+      snapshotId: null,
+      verified: null,
+      code: plans.length ? null : (needsRepeat ? 'not_repeated' : 'nothing_to_repair'),
+      files: [],
+    }
+  }
+  if (!plans.length) {
+    return {
+      ...base,
+      ok: !needsRepeat,
+      repaired: false,
+      rolledBack: false,
+      needsConfirm: false,
+      tier: 'pro',
+      snapshotId: null,
+      verified: null,
+      code: needsRepeat ? 'not_repeated' : 'nothing_to_repair',
+      files: [],
+    }
+  }
+  const committed = await commitSessionEdits(opts, plans, {
+    findings,
+    journalKind: 'quarantine',
+    tags: ['guard', 'session-repair', 'poison-quarantine', 'pre-repair'],
+    undoCommand: 'undohaven guard undo quarantine',
+    located,
+  })
+  let suspects = []
+  if (committed.repaired) {
+    const { suspectInboxPlugins } = await import('./guard.js')
+    suspects = await suspectInboxPlugins(opts.dshHome)
+  }
+  return { ...base, ...committed, needsConfirm: false, suspects }
 }
 
 export async function undoBrokenSessionRepair(opts) {
@@ -895,7 +1100,11 @@ export async function undoBrokenSessionRepair(opts) {
     throw new HouhuiError('no_keys', '撤销要先解开本地密钥。', 'Undo needs the local keys.')
   }
   const journal = await readUndo(opts.dataDir)
-  const pending = [...journal.repairs].reverse().find((item) => item && item.undone !== true && item.snapshotId)
+  const pending = [...journal.repairs].reverse().find((item) => {
+    if (!item || item.undone === true || !item.snapshotId) return false
+    if (opts.kind === 'quarantine') return item.kind === 'quarantine'
+    return item.kind !== 'quarantine'
+  })
   if (!pending) {
     throw new HouhuiError('nothing_to_undo', '没有可撤销的会话修复。', 'There is no session repair to undo.')
   }

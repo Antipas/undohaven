@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { hostVersionSkew, platformExcludesHost } from './doctor-compat.js'
 import { HouhuiError } from './errors.js'
@@ -50,6 +50,53 @@ export function sessionBreakHits(source, file = 'plugin') {
   return hits
 }
 
+const INBOX_CALL = /\.\s*(followup|steer|inject|send)\s*\(/g
+
+function inboxArgument(text, openParen) {
+  const slice = text.slice(openParen, openParen + 700)
+  const brace = slice.indexOf('{')
+  if (brace < 0 || brace > 80) return 'unseen'
+  const between = slice.slice(0, brace)
+  if (/createUserMessage\s*\(\s*$/.test(between) || /createMessage\s*\(\s*$/.test(between)) return 'ok'
+  let depth = 0
+  let end = brace
+  for (; end < slice.length; end += 1) {
+    if (slice[end] === '{') depth += 1
+    else if (slice[end] === '}') {
+      depth -= 1
+      if (depth === 0) break
+    }
+  }
+  const body = slice.slice(brace, end + 1)
+  if (/\brole\s*:/.test(body) && /\bid\s*:/.test(body)) return 'ok'
+  return 'missing'
+}
+
+/** Every inbox call. `inbox-missing-role` is a literal that omits role or id. */
+export function inboxCallHits(source, file = 'plugin') {
+  const text = String(source || '')
+  const hits = []
+  const re = new RegExp(INBOX_CALL.source, 'g')
+  let match
+  while ((match = re.exec(text))) {
+    const openParen = match.index + match[0].length - 1
+    const verdict = inboxArgument(text, openParen)
+    const line = text.slice(0, match.index).split('\n').length
+    hits.push({
+      file,
+      line,
+      call: match[1],
+      pattern: verdict === 'missing' ? 'inbox-missing-role' : (verdict === 'ok' ? 'inbox-call' : 'inbox-unseen-role'),
+    })
+    if (hits.length >= 8) break
+  }
+  return hits
+}
+
+export function inboxShapeHits(source, file = 'plugin') {
+  return inboxCallHits(source, file).filter((hit) => hit.pattern === 'inbox-missing-role')
+}
+
 /**
  * A plugin that session.append()s a type outside the framework vocabulary
  * makes validateStoredEvents reject the whole log. `ignorable: true` is the
@@ -92,6 +139,52 @@ export function foreignEventHits(source, file = 'plugin') {
     hits.push({ file, line, pattern: 'foreign-event-append', type, dynamic })
   }
   return hits
+}
+
+async function collectSourceHits(dir, pick) {
+  const hits = []
+  let seen = 0
+  let incomplete = false
+  async function walk(current) {
+    if (incomplete) return
+    let entries = []
+    try {
+      entries = await readdir(current, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (entry.name === 'node_modules' || entry.name === '.git') continue
+      if (entry.isSymbolicLink()) continue
+      const abs = join(current, entry.name)
+      if (entry.isDirectory()) {
+        if (await escapesTree(current, abs)) continue
+        await walk(abs)
+        continue
+      }
+      if (!entry.isFile() || !SOURCE_EXT.test(entry.name)) continue
+      seen += 1
+      if (seen > RISK_FILES) {
+        incomplete = true
+        return
+      }
+      let buf
+      try {
+        buf = await readFile(abs)
+      } catch {
+        continue
+      }
+      if (buf.length > RISK_BYTES) {
+        incomplete = true
+        continue
+      }
+      const rel = relative(dir, abs).replaceAll('\\', '/')
+      hits.push(...pick(buf.toString('utf8'), rel))
+      if (hits.length >= 8) return
+    }
+  }
+  await walk(dir)
+  return { hits, incomplete }
 }
 
 async function collectPluginRisks(dir) {
@@ -222,6 +315,8 @@ export async function preflightPlugin(dir, opts = {}) {
   const platformBlock = !!(clash && official)
   const platformWarn = !!(clash && !official)
   const skew = hostVersionSkew(manifest, opts.hostVersion)
+  const inbox = await collectSourceHits(dir, inboxShapeHits)
+  const inboxFlag = inbox.hits.length > 0
   const block = base.block || platformBlock
   const warn = !block && (platformWarn || skew.length > 0)
   const name = manifest?.name || 'plugin'
@@ -242,17 +337,52 @@ export async function preflightPlugin(dir, opts = {}) {
     zh = `${name} 把宿主包钉在 ${skew.join(', ')}，和当前宿主 ${opts.hostVersion} 不一致。安装没有拦截，装上之后可能顶替宿主的同名包。`
     en = `${name} pins host packages at ${skew.join(', ')}, which is not this host ${opts.hostVersion}. Install is not blocked. Those dependencies can still replace the host copies.`
   }
+  if (inboxFlag) {
+    zh = `${zh} 这个插件调用了 inbox（followup/steer/inject/send），对象里没有 role 或 id。安装没有硬拦。写入侧可以用 dsh plugin add github:argszero/dsh-message-shape-guard#v0.1.0。`
+    en = `${en} This plugin calls the inbox API (followup/steer/inject/send) without role or id. Install is not hard-blocked. For write-side prevention: dsh plugin add github:argszero/dsh-message-shape-guard#v0.1.0.`
+    if (!block && !pattern) pattern = 'inbox-missing-role'
+  }
   return {
     ...base,
     block,
     warn,
-    incomplete: incomplete && !block,
+    inboxFlag,
+    incomplete: (incomplete || inbox.incomplete) && !block && !inboxFlag,
     pattern,
     platform: clash ? { name, platforms: clash.platforms, platform: host, official } : null,
     skew,
+    inboxHits: inbox.hits.slice(0, 8),
     zh,
     en,
   }
+}
+
+export async function suspectInboxPlugins(dshHome) {
+  const plugins = await listInstalledPlugins(dshHome)
+  const rows = []
+  for (const plugin of plugins) {
+    if (!plugin.dir) continue
+    const found = await collectSourceHits(plugin.dir, inboxCallHits)
+    if (!found.hits.length) continue
+    let mtimeMs = 0
+    try {
+      mtimeMs = (await stat(plugin.dir)).mtimeMs
+    } catch {
+      mtimeMs = 0
+    }
+    rows.push({
+      name: plugin.name,
+      version: plugin.version,
+      profile: plugin.profile,
+      installedAt: mtimeMs ? new Date(mtimeMs).toISOString() : null,
+      mtimeMs,
+      calls: [...new Set(found.hits.map((hit) => hit.call))],
+      missingIdentity: found.hits.some((hit) => hit.pattern === 'inbox-missing-role'),
+      files: [...new Set(found.hits.map((hit) => hit.file))].slice(0, 4),
+    })
+  }
+  rows.sort((a, b) => b.mtimeMs - a.mtimeMs)
+  return rows.slice(0, 8).map(({ mtimeMs, ...row }) => row)
 }
 
 export const GUARD_SEED = [
@@ -495,33 +625,33 @@ export async function scanGuard(opts) {
       blocked.push({ name: plugin.name, version: plugin.version, profile: plugin.profile, advisory: hit })
       if (opts.disable !== false) await disableBlocked(opts.dshHome, plugin)
     }
-    let risk = null
-    let patterns = []
+    const risks = []
     let level = null
     if (plugin.dir) {
       try {
         const checked = await collectPluginRisks(plugin.dir)
-        patterns = [...new Set(checked.hits.map((hit) => hit.pattern))]
-        if (patterns.includes('pre-step-surface-append')) risk = 'pre-step-surface-append'
-        else if (patterns.length) risk = patterns[0]
-        if (patterns.includes('foreign-event-append')) level = 'red'
-        else if (risk) level = 'block'
+        const found = [...new Set(checked.hits.map((hit) => hit.pattern))]
+        if (found.includes('pre-step-surface-append')) risks.push('pre-step-surface-append')
+        if (found.includes('foreign-event-append')) risks.push('foreign-event-append')
+        const inbox = await collectSourceHits(plugin.dir, inboxShapeHits)
+        if (inbox.hits.length) risks.push('inbox-missing-role')
+        if (found.includes('foreign-event-append')) level = 'red'
+        else if (risks.includes('pre-step-surface-append')) level = 'block'
       } catch {
-        risk = null
-        patterns = []
         level = null
       }
     }
-    if (risk) {
+    for (const pattern of risks) {
       sessionRisk.push({
         name: plugin.name,
         version: plugin.version,
         profile: plugin.profile,
-        pattern: risk,
-        patterns,
+        pattern,
+        patterns: risks,
         level,
       })
     }
+    const risk = risks[0] || null
     const history = Array.isArray(before?.history) ? before.history.slice() : []
     if (snapshotId && !history.some((item) => item.snapshotId === snapshotId)) {
       history.push({
