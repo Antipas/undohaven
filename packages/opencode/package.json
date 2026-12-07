@@ -24,7 +24,7 @@
   },
   "dependencies": {
     "@opencode-ai/plugin": "^1.19.6",
-    "undohaven-core": "0.1.19"
+    "undohaven-core": "0.1.20"
   },
   "keywords": [
     "opencode",

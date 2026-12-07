@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.17
 
-The settings tab lists `cordis.patch.yml` backups by time and differing key names, and points at poison-message quarantine. Backup contents are not shown. No version bump in this change.
+The settings tab lists `cordis.patch.yml` backups by time and differing key names, and points at poison-message quarantine. Backup contents are not shown.
 
 ## 0.1.16
 
