@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
 
-Tools `undohaven_drop` and `undohaven_take`. A tool call that would upload a sensitive path to a public temp host is refused. No version bump in this change.
+Tools `undohaven_drop` and `undohaven_take`. A tool call that would upload a sensitive path to a public temp host is refused.
 
 ## 0.1.0
 
