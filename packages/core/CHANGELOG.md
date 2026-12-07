@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.20
 
-Poison-message quarantine sits on the existing session snapshot, host `restoreReleasedV4Artifact`, and one-step rollback. Free diagnosis names the event and the class (missing role/id, content-less tool-addition, moderation rejection of a web tool result). Pro `quarantinePoisonSessions` writes only after confirmation. A tool-result replacement changes what the model sees; the original stays in the snapshot. Guard flags renamed config keys such as `modelSelectionSettings`, and a `cordis.patch.yml.bak-*` view returns timestamps and differing key names only. No version bump in this change.
+Poison-message quarantine sits on the existing session snapshot, host `restoreReleasedV4Artifact`, and one-step rollback. Free diagnosis names the event and the class (missing role/id, content-less tool-addition, moderation rejection of a web tool result). Pro `quarantinePoisonSessions` writes only after confirmation. A tool-result replacement changes what the model sees; the original stays in the snapshot. Guard flags renamed config keys such as `modelSelectionSettings`, and a `cordis.patch.yml.bak-*` view returns timestamps and differing key names only.
 
 Pro cross-machine restore can remap session paths. `planPathRemap` / `applyPathRemap` run after a restore when a stored `header.cwd` or workspace path is not a directory on this machine. The user confirms with a mapping. Only the first log frame is rewritten, `storages/workspace.json` is updated, and the session directory follows the host `projectKey`. A pre-remap snapshot is written first. The host session load has to accept the file, or that snapshot is restored. `PLANS.pro.pathRemap` is true. `PLANS.free.pathRemap` is false.
 

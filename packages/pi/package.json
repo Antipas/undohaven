@@ -25,7 +25,7 @@
     "encryption"
   ],
   "dependencies": {
-    "undohaven-core": "0.1.19"
+    "undohaven-core": "0.1.20"
   },
   "files": [
     "bin",

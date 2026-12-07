@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.8
 
-The patch reader skips MCP `env` and `headers` values, so a plaintext token in `cordis.patch.yml` is not copied into the audit object. No version bump in this change.
+The patch reader skips MCP `env` and `headers` values, so a plaintext token in `cordis.patch.yml` is not copied into the audit object.
 
-The readme states that this gate does not see shell uploads to public temp hosts. Use `undohaven drop` for those files. No version bump in this change.
+The readme states that this gate does not see shell uploads to public temp hosts. Use `undohaven drop` for those files.
 
 ## 0.1.7
 
