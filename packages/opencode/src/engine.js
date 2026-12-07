@@ -277,7 +277,7 @@ export async function undo(opts = {}) {
     dest.root = o.projectDir
   }
   const restored = await restoreFileSnapshot({ dataDir: o.dataDir, dek, id: pick.id, dest })
-  return { id: pick.id, files: restored.files, backup: before.id }
+  return { id: pick.id, files: restored.files, backup: before.id, hardLinks: restored.hardLinks || [] }
 }
 
 // Automatic snapshots must never hold up a tool call, even on a stuck filesystem.

@@ -57,6 +57,8 @@ import {
   inspectSessionHome,
   repairBrokenSessions,
   undoBrokenSessionRepair,
+  prepareGuardUpdate,
+  resumeAfterGuardUpdate,
   rotatePassphrase,
   saveConfig,
   collectPluginState,
@@ -429,7 +431,10 @@ async function cmdRestore(ctx, flags) {
     env: ctx.env,
   })
   emit(ctx, {
-    text: bi(`已恢复 ${result.files} 个文件，来自 ${result.id}${result.safetyId ? `。恢复前安全快照 ${result.safetyId}` : ''}`, `Restored ${result.files} files from ${result.id}${result.safetyId ? `. Safety snapshot ${result.safetyId}` : ''}`),
+    text: bi(
+      `已恢复 ${result.files} 个文件，来自 ${result.id}${result.safetyId ? `。恢复前安全快照 ${result.safetyId}` : ''}${(result.hardLinks || []).some((item) => item.skipped) ? `。跳过了 ${(result.hardLinks || []).filter((item) => item.skipped).length} 个硬链接，没有顺着链接改到别的文件。` : ''}`,
+      `Restored ${result.files} files from ${result.id}${result.safetyId ? `. Safety snapshot ${result.safetyId}` : ''}${(result.hardLinks || []).some((item) => item.skipped) ? `. Skipped ${(result.hardLinks || []).filter((item) => item.skipped).length} hard link(s) and did not write through them.` : ''}`,
+    ),
     ok: true,
     ...result,
     safetyCloudError: result.safetyCloudError ? String(result.safetyCloudError.message || result.safetyCloudError) : null,
@@ -1077,6 +1082,39 @@ async function cmdGuard(ctx, flags, positionals) {
     return 0
   }
   if (action === 'sessions') return cmdSessionExam(ctx, flags, 'guard')
+  if (action === 'update' || action === 'resume') {
+    const waitRaw = flags.wait
+    const timeoutMs = action === 'resume'
+      ? 0
+      : (waitRaw == null || waitRaw === true ? 15000 : Number(waitRaw))
+    if (action === 'update' && (!Number.isFinite(timeoutMs) || timeoutMs < 0 || timeoutMs > 120000)) {
+      throw new HouhuiError('bad_wait', '等待毫秒数要在 0 和 120000 之间。', 'Wait must be between 0 and 120000 milliseconds.')
+    }
+    if (action === 'update') {
+      const journal = await prepareGuardUpdate({
+        dshHome: ctx.dshHome,
+        dataDir: ctx.dataDir,
+        timeoutMs,
+      })
+      const text = journal.idle
+        ? bi(
+          `现在没有在跑的回合（等了 ${journal.waitedMs} ms）。可以更新 Guard。更新会重启 dsh。`,
+          `No turn is running (waited ${journal.waitedMs} ms). Guard can update. The update restarts dsh.`,
+        )
+        : bi(
+          `还有 ${journal.turns.length} 个回合在跑。已记下。更新会重启 dsh，重启后运行 undohaven guard resume。`,
+          `Recorded ${journal.turns.length} in-flight turn(s). The update restarts dsh. After it, run undohaven guard resume.`,
+        )
+      emit(ctx, { text, ...journal })
+      return journal.idle ? 0 : 2
+    }
+    const result = await resumeAfterGuardUpdate({ dshHome: ctx.dshHome, dataDir: ctx.dataDir })
+    const lines = result.prompts.map((item) => `${item.sessionId}  ${item.prompt}`)
+    const skipped = result.skipped.map((item) => `${item.sessionId}  skipped (${item.reason})`)
+    const text = [...lines, ...skipped].join('\n') || bi('没有需要续跑的回合。', 'No turn needs to be continued.')
+    emit(ctx, { text, ...result })
+    return 0
+  }
   if (action === 'preflight') {
     const dir = positionals[1]
     if (!dir) throw new HouhuiError('need_plugin', '用法：undohaven guard preflight <插件目录>', 'Usage: undohaven guard preflight <plugin-dir>')
@@ -1201,7 +1239,11 @@ async function cmdGuard(ctx, flags, positionals) {
   const lines = [
     `tier ${result.tier}`,
     ...result.blocked.map((item) => `blocked ${item.name}@${item.version} ${item.advisory.url}`),
-    ...(result.sessionRisk || []).map((item) => `session-risk ${item.name}@${item.version}: may break new sessions (${item.pattern})`),
+    ...(result.sessionRisk || []).map((item) => {
+      const patterns = item.patterns?.length ? item.patterns.join(', ') : item.pattern
+      const prefix = item.level === 'red' ? 'RED' : 'session-risk'
+      return `${prefix} ${item.name}@${item.version}: ${patterns}`
+    }),
     ...result.changes.map((item) => formatGuardChange(item)),
     ROLLBACK_LIMIT,
   ]
@@ -1291,6 +1333,8 @@ function help() {
     'undohaven guard undo [400|sessions]',
     'undohaven guard config',
     'undohaven guard config-restore --profile <name> [--item <id>] [--from bak|<snapshot>]',
+    'undohaven guard update [--wait ms]',
+    'undohaven guard resume',
     'undohaven drop <file> [--hours 1|6|24|48]',
     'undohaven take <url> [--output path]',
     'undohaven migrate-machine --to <id>',

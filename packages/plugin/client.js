@@ -143,6 +143,9 @@
             'When the same 400 keeps coming back, quit dsh and run undohaven guard repair 400. undohaven guard undo 400 puts that session back in one step.'
           )),
           status && status.lastError ? React.createElement('p', null, status.lastError) : null,
+          status && status.guardResume && status.guardResume.prompts && status.guardResume.prompts.length
+            ? React.createElement('p', null, status.guardResume.prompts.map(function (item) { return item.prompt }).join('\n'))
+            : null,
           message ? React.createElement('p', null, message) : null,
           React.createElement('button', { type: 'button', disabled: busy, onClick: backup }, '立即备份 / Back up now'),
           React.createElement('ul', null, rows.length ? rows : React.createElement('li', null, bi('还没有快照', 'No snapshots yet'))),

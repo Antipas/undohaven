@@ -1,6 +1,7 @@
-import { lstat, mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, rename, stat } from 'node:fs/promises'
 import { basename, join, sep } from 'node:path'
 import { runProcess } from './proc.js'
+import { writeReplacing } from './safe-write.js'
 import { isAlwaysSecret } from './scan.js'
 
 /**
@@ -748,7 +749,14 @@ export async function forceRemoveOfficialOverlay(opts) {
       /* already gone, or not a directory we can move */
     }
   }
-  if (dropped && pkg) await writeFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
+  if (dropped && pkg) {
+    const placed = await writeReplacing(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
+    if (!placed.ok) {
+      const error = new Error(placed.warning || 'hard link')
+      error.code = 'hard_link'
+      throw error
+    }
+  }
   return {
     removed: dropped || moved.length > 0,
     reason: 'forced',

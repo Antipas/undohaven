@@ -1,29 +1,33 @@
 import { zstdCompressSync, zstdDecompressSync } from 'node:zlib'
-import { copyFile, mkdir, readdir, readFile, rename, stat } from 'node:fs/promises'
+import { copyFile, readdir, readFile, stat } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { HouhuiError } from './errors.js'
+import { FRAMEWORK_EVENT_TYPES } from './event-types.js'
 import { createSnapshot, readSnapshotEntry, restoreSnapshot } from './engine.js'
 import { retainSessionId } from './items.js'
 import { assertDshStopped } from './lock.js'
 import { isSessionFile } from './scan.js'
 import { inspectZstd, isZstd } from './session.js'
+import { preserveThenReplace, writeReplacing } from './safe-write.js'
 import { atomicWrite } from './store.js'
 
 /**
  * Bad-session first aid inside UndoHaven Pro / Guard.
  *
  * Read-only exam attributes a broken record to the plugin named on it.
- * Repair is two deterministic rules: a surface event that ran ahead of the
- * protected system head, and a turn/end whose reason is null. The original
- * bytes are encrypted into a snapshot and renamed beside the log before any
- * write. The host's restoreReleasedV4Artifact then accepts the file, or the
- * snapshot is written back.
- *
- * A v4 zstd log whose first frame is more than the header line is split the
- * way the host writes it: frame 1 is the header plus a newline, and the
- * events follow in the next frame. A session that does not parse keeps its
- * id in workspace.json.
+ * Repair covers a surface event that ran ahead of the protected system head,
+ * a turn/end whose reason is null, a tool/result that landed outside an open
+ * turn, and a v4 zstd log whose first frame is more than the header line.
+ * The outside-turn row keeps its seq and time and becomes a session/title,
+ * because renumbering shifts surfaceOp references. The single-frame log is
+ * split the way the host writes it: the first frame is the header plus a
+ * newline, and the events follow in the next frame. A session that does not
+ * parse keeps its id in workspace.json. The original bytes are encrypted
+ * into a snapshot and kept as a .corrupt copy before any write. A hard link
+ * is copied and unlinked, not written through. The host's
+ * restoreReleasedV4Artifact then accepts the file, or the snapshot is written
+ * back.
  */
 
 const UNDO_FILE = 'session-repair-undo.json'
@@ -38,6 +42,8 @@ export const SESSION_REPAIR_LINKS = Object.freeze({
   empty_tool_call: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14728',
   string_splice: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14770',
   zstd_single_frame: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14857',
+  outside_turn: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14812',
+  foreign_event: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14798',
 })
 
 const ZSTD_FRAME_QUOTE = 'corrupt Zstandard session log: first frame is not exactly one header line'
@@ -119,24 +125,49 @@ function finding(fields) {
     seq: typeof fields.event?.seq === 'number' ? fields.event.seq : null,
     type: fields.event?.type || null,
     sourceKind: fields.sourceKind || null,
-    plugin: cause?.plugin || null,
+    plugin: cause?.plugin || fields.plugin || null,
     repairable: !!fields.repairable,
     url: SESSION_REPAIR_LINKS[fields.code] || null,
   }
 }
 
+function ownerName(typeOwners, type) {
+  if (!typeOwners || !type) return null
+  const named = typeof typeOwners.get === 'function' ? typeOwners.get(type) : typeOwners[type]
+  if (Array.isArray(named)) return named.filter(Boolean).join(', ') || null
+  return typeof named === 'string' && named ? named : null
+}
+
 export function examEvents(events, meta) {
   const installed = meta.installed || []
+  const known = meta.knownTypes || FRAMEWORK_EVENT_TYPES
   const out = []
   const surface = []
   let protectedHead = false
   let anchor = null
+  let turnOpen = false
   const racing = []
   for (const event of events) {
     if (!event || typeof event !== 'object') continue
     const sourceKind = eventSourceKind(event)
+    if (event.type === 'turn/start') turnOpen = true
     if (event.type === 'turn/end' && event.data && event.data.reason === null) {
       out.push(finding({ ...meta, event, sourceKind, installed, code: 'empty_turn_end', repairable: true }))
+    }
+    if (event.type === 'turn/end') turnOpen = false
+    if (event.type === 'tool/result' && !turnOpen) {
+      out.push(finding({ ...meta, event, sourceKind, installed, code: 'outside_turn', repairable: true }))
+    }
+    if (typeof event.type === 'string' && event.ignorable !== true && !known.has(event.type)) {
+      out.push(finding({
+        ...meta,
+        event,
+        sourceKind,
+        installed,
+        code: 'foreign_event',
+        repairable: false,
+        plugin: ownerName(meta.typeOwners, event.type),
+      }))
     }
     if (emptyTool(event)) {
       out.push(finding({ ...meta, event, sourceKind, installed, code: 'empty_tool_call', repairable: false }))
@@ -178,8 +209,9 @@ export function examEvents(events, meta) {
 function groupCauses(findings) {
   const groups = new Map()
   for (const item of findings) {
-    if (!item.sourceKind || !item.sourceKind.startsWith('plugin:')) continue
-    const key = `${item.sourceKind}\0${item.plugin || ''}`
+    const fromPlugin = item.sourceKind && item.sourceKind.startsWith('plugin:')
+    if (!fromPlugin && !item.plugin) continue
+    const key = `${item.sourceKind || ''}\0${item.plugin || ''}`
     const row = groups.get(key) || {
       sourceKind: item.sourceKind,
       plugin: item.plugin,
@@ -193,11 +225,20 @@ function groupCauses(findings) {
   return [...groups.values()]
 }
 
-async function installedNames(opts) {
-  if (Array.isArray(opts.plugins)) return opts.plugins
-  const { listInstalledPlugins } = await import('./guard.js')
-  const rows = await listInstalledPlugins(opts.dshHome)
-  return rows.map((row) => row.name)
+async function pluginContext(opts) {
+  if (Array.isArray(opts.plugins) && opts.plugins.every((item) => typeof item === 'string')) {
+    return { names: opts.plugins, typeOwners: opts.typeOwners || new Map() }
+  }
+  let rows = Array.isArray(opts.plugins) ? opts.plugins : null
+  if (!rows) {
+    const { listInstalledPlugins } = await import('./guard.js')
+    rows = await listInstalledPlugins(opts.dshHome)
+  }
+  const names = rows.map((row) => (typeof row === 'string' ? row : row.name)).filter(Boolean)
+  if (opts.typeOwners) return { names, typeOwners: opts.typeOwners }
+  const { foreignTypeOwners } = await import('./guard.js')
+  const typeOwners = await foreignTypeOwners(rows.filter((row) => row && typeof row === 'object' && row.dir))
+  return { names, typeOwners }
 }
 
 async function walkV4(dir, dshHome, found) {
@@ -334,8 +375,21 @@ function eventsOf(records) {
   return records.filter((record) => record.role === 'event').map((record) => record.event)
 }
 
+export async function loadSessionDocument(abs) {
+  let buf
+  try {
+    buf = await readFile(abs)
+  } catch (error) {
+    return { error: error.code || 'read' }
+  }
+  const loaded = loadLog(buf)
+  if (loaded.error) return { error: loaded.error }
+  const records = recordsFrom(loaded)
+  return { header: headerOf(records), events: eventsOf(records) }
+}
+
 export async function inspectSessionHome(dshHome, opts = {}) {
-  const installed = await installedNames({ ...opts, dshHome })
+  const { names: installed, typeOwners } = await pluginContext({ ...opts, dshHome })
   const files = await listV4Sessions(dshHome)
   const wanted = opts.sessionId ? files.filter((file) => file.sessionId === opts.sessionId) : files
   const findings = []
@@ -372,7 +426,7 @@ export async function inspectSessionHome(dshHome, opts = {}) {
     const records = recordsFrom(loaded)
     const framed = frameFinding(file, loaded, records, baks)
     if (framed) findings.push(framed)
-    const mine = examEvents(eventsOf(records), { sessionId: file.sessionId, rel: file.rel, installed })
+    const mine = examEvents(eventsOf(records), { sessionId: file.sessionId, rel: file.rel, installed, typeOwners })
     findings.push(...mine)
     sessions.push({ sessionId: file.sessionId, rel: file.rel, findings: mine.length })
   }
@@ -452,12 +506,29 @@ function planRecords(records, loaded) {
       record.changed = true
     }
   })
+  let turnOpen = false
   for (const record of seqEvents) {
     if (rewriteRefs(record.event, map, 0)) record.changed = true
-    if (record.event.type === 'turn/end' && record.event.data && record.event.data.reason === null) {
-      record.event.data.reason = { kind: 'interrupted' }
+    const event = record.event
+    if (event.type === 'turn/start') {
+      turnOpen = true
+      continue
+    }
+    if (event.type === 'turn/end') {
+      if (event.data && event.data.reason === null) {
+        event.data.reason = { kind: 'interrupted' }
+        record.changed = true
+        if (!actions.includes('empty_turn_end')) actions.push('empty_turn_end')
+      }
+      turnOpen = false
+      continue
+    }
+    if (event.type === 'tool/result' && !turnOpen) {
+      const next = { type: 'session/title', seq: event.seq, data: { messageSeqs: [] } }
+      if (event.time != null) next.time = event.time
+      record.event = next
       record.changed = true
-      if (!actions.includes('empty_turn_end')) actions.push('empty_turn_end')
+      if (!actions.includes('outside_turn')) actions.push('outside_turn')
     }
   }
   if (singleFrameLog(loaded)) {
@@ -606,7 +677,14 @@ async function retainRepairedSessions(dshHome, files) {
     if (result.kept && !result.changed) kept.push(file.sessionId)
     if (result.changed) added.push({ sessionId: file.sessionId, workspaceId: result.workspaceId })
   }
-  if (added.length) await atomicWrite(path, `${JSON.stringify(document)}\n`)
+  if (added.length) {
+    const placed = await writeReplacing(path, `${JSON.stringify(document)}\n`)
+    if (!placed.ok) {
+      const error = new Error(placed.warning || 'hard link')
+      error.code = 'hard_link'
+      throw error
+    }
+  }
   return { changed: added.length > 0, kept, added }
 }
 
@@ -657,7 +735,7 @@ async function readUndo(dataDir) {
 
 export async function repairBrokenSessions(opts) {
   if (opts.tier !== 'pro') throw proRequired()
-  const installed = await installedNames(opts)
+  const { names: installed, typeOwners } = await pluginContext(opts)
   const files = await listV4Sessions(opts.dshHome)
   const wanted = opts.sessionId ? files.filter((file) => file.sessionId === opts.sessionId) : files
   if (opts.sessionId && !wanted.length) {
@@ -690,7 +768,7 @@ export async function repairBrokenSessions(opts) {
     const records = recordsFrom(loaded)
     const framed = frameFinding(file, loaded, records, baks)
     if (framed) findings.push(framed)
-    const mine = examEvents(eventsOf(records), { sessionId: file.sessionId, rel: file.rel, installed })
+    const mine = examEvents(eventsOf(records), { sessionId: file.sessionId, rel: file.rel, installed, typeOwners })
     findings.push(...mine)
     const plan = planRecords(records, loaded)
     if (!plan) continue
@@ -746,15 +824,8 @@ export async function repairBrokenSessions(opts) {
       } catch {
         mode = 0o600
       }
-      await rename(file.abs, corrupt)
-      try {
-        await mkdir(join(file.abs, '..'), { recursive: true })
-        await atomicWrite(file.abs, bytes, mode || 0o600)
-      } catch (error) {
-        await rename(corrupt, file.abs).catch(() => {})
-        throw error
-      }
-      committed.push({ ...file, corrupt, bytes })
+      const kept = await preserveThenReplace(file.abs, bytes, mode || 0o600, corrupt)
+      committed.push({ ...file, corrupt: kept.corrupt, bytes, hardLink: kept.released === true })
     }
     const located = await locateOfficialSessionRestore(opts)
     if (!located) {
@@ -837,7 +908,12 @@ export async function undoBrokenSessionRepair(opts) {
         dek: opts.dek,
         dshHome: opts.dshHome,
       }, pending.snapshotId, 'storages/workspace.json')
-      await atomicWrite(join(opts.dshHome, 'storages', 'workspace.json'), bytes)
+      const placed = await writeReplacing(join(opts.dshHome, 'storages', 'workspace.json'), bytes)
+      if (!placed.ok) {
+        const error = new Error(placed.warning || 'hard link')
+        error.code = 'hard_link'
+        throw error
+      }
     } catch (error) {
       if (error?.code !== 'no_entry') throw error
     }
