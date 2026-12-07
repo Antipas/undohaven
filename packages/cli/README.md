@@ -38,7 +38,7 @@ Homepage: https://undohaven.com/
 
 ## dsh compatibility
 
-Checked against dsh 0.2.2-rc.5 and the session-workspace-root change on master. `restore` and `migrate-machine` write the dsh home back as stored. `header.cwd`, session events (`working-directory/change` and `workspace-root/change`), and `storages/workspace.json` paths are not rewritten. The Host moves the workspace root. Restore drops the removed `tool-working-directory` patch entry and the `@deepseek-ai/dsh-tool-working-directory` dependency so a snapshot from before 0.2.2-rc.3 loads on 0.2.2-rc.5. Range: dsh `>=0.2.1-rc.5 <0.3.0`.
+Checked against dsh 0.2.2-rc.5 and the session-workspace-root change on master. `restore` and `migrate-machine` write the dsh home back as stored. Session events (`working-directory/change` and `workspace-root/change`) are not rewritten. Pro can remap `header.cwd` and `storages/workspace.json` when the stored directory is not on this machine: pass `--remap old=new` or `--yes`, or confirm at the prompt. Only the first frame of each affected log changes, and the host has to load it or the pre-remap snapshot is restored. A free restore leaves `header.cwd` as stored. The Host moves the workspace root. Restore drops the removed `tool-working-directory` patch entry and the `@deepseek-ai/dsh-tool-working-directory` dependency so a snapshot from before 0.2.2-rc.3 loads on 0.2.2-rc.5. Range: dsh `>=0.2.1-rc.5 <0.3.0`.
 
 ## Paid API (x402)
 

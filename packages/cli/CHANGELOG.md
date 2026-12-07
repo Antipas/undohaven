@@ -4,6 +4,8 @@
 
 `undohaven guard repair quarantine --session <id> --yes` and `undohaven guard undo quarantine` are the Pro poison-message quarantine. `guard sessions` and `guard fault` stay free and only name the event and the error class. `undohaven upgrade` flags config keys the target version ignores. `undohaven guard config` lists patch backups by time and differing key names, not file contents. No version bump in this change.
 
+`undohaven restore` and `undohaven migrate-machine` accept `--remap old=new` and `--yes`. Pro uses them to point restored sessions at directories on this machine. A free restore still writes the original paths.
+
 ## 0.1.18
 
 `undohaven guard preflight` blocks an official plugin that declares other platforms. `undohaven doctor repair` force-removes host packages a plugin replaced when uninstall is refused, strips a UTF-8 BOM from the profile `package.json`, and drops one stale workspace id without hiding the others. `undohaven guard repair` re-frames a single-frame v4 zstd session and leaves a session id in `workspace.json` when that session does not parse.

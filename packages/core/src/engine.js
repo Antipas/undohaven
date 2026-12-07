@@ -574,7 +574,7 @@ export async function restoreSnapshot(opts) {
   if (scope === 'session' && selected.length === 0) {
     throw new HouhuiError('no_session', '这份快照里没有这个会话', `This snapshot has no session ${opts.session}`)
   }
-  if (scope !== 'session') {
+  if (scope !== 'session' && !opts.keepExtras) {
     await deleteExtras({ dsh: opts.dshHome, agents: opts.agentsHome }, manifest.entries, scope)
   }
   const hardLinks = []
@@ -600,6 +600,11 @@ export async function restoreSnapshot(opts) {
   if (scope === 'all' || scope === 'config') {
     compat = await stripRemovedWorkingDirectoryTool(opts.dshHome, hardLinks)
   }
+  let remap = null
+  if (!opts.skipRemap && (scope === 'all' || scope === 'sessions' || scope === 'session')) {
+    const { settlePathRemap } = await import('./path-remap.js')
+    remap = await settlePathRemap({ ...opts, scope })
+  }
   return {
     id: manifest.id,
     files: written,
@@ -610,6 +615,7 @@ export async function restoreSnapshot(opts) {
     safetyCloudError: safety?.cloudError ?? null,
     compat,
     hardLinks,
+    remap,
   }
 }
 
