@@ -139,8 +139,21 @@
           status && status.upgrade ? React.createElement('p', null, (status.upgrade.zh || '') + ' / ' + (status.upgrade.en || '') + ' https://undohaven.com/pricing?utm_source=plugin') : null,
           status && status.profileWipe ? React.createElement('p', null, (status.profileWipe.zh || '') + ' / ' + (status.profileWipe.en || '') + ' ' + (status.profileWipe.command || '')) : null,
           React.createElement('p', null, bi(
+            'cordis.patch.yml 的备份不显示内容，只有时间和有差异的键名。',
+            'cordis.patch.yml backups are not shown. Only the time and the names of differing keys.'
+          )),
+          status && status.profileWipe && status.profileWipe.backups && status.profileWipe.backups.length
+            ? React.createElement('ul', null, status.profileWipe.backups.map(function (row) {
+              return React.createElement('li', { key: row.profile + row.name }, (row.at || '') + '  ' + (row.name || '') + '  ' + ((row.keys || []).join(', ')))
+            }))
+            : null,
+          React.createElement('p', null, bi(
             '同一个 400 反复出现时，退出 dsh 后运行 undohaven guard repair 400。修完可以 undohaven guard undo 400，一步放回去。',
             'When the same 400 keeps coming back, quit dsh and run undohaven guard repair 400. undohaven guard undo 400 puts that session back in one step.'
+          )),
+          React.createElement('p', null, bi(
+            '坏消息隔离：undohaven guard sessions 只报告是哪一条、哪一类错误。确认后 Pro 才能 undohaven guard repair quarantine --session <id> --yes。替换工具结果会改变模型看到的内容。',
+            'Poison quarantine: undohaven guard sessions only reports which event and which error class. After you confirm, Pro can run undohaven guard repair quarantine --session <id> --yes. Replacing a tool result changes what the model sees.'
           )),
           status && status.lastError ? React.createElement('p', null, status.lastError) : null,
           message ? React.createElement('p', null, message) : null,

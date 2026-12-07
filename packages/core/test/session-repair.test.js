@@ -261,6 +261,8 @@ test('a wiped profile prompts, restores host rows, and leaves third-party plugin
   assert.equal(noted.profiles[0].profile, 'desktop')
   const prompts = JSON.parse(await readFile(join(data, 'prompts.json'), 'utf8'))
   assert.match(prompts.profileWipe.zh, /你的设置被官方救援移走了/)
+  assert.equal(JSON.stringify(prompts).includes('keep-me'), false)
+  assert.equal(JSON.stringify(prompts).includes('zh-CN'), false)
   const merged = applyConfigRestore('[]\n', backup, { disableThirdParty: true })
   assert.match(merged.text, /preference: zh-CN/)
   assert.match(merged.text, /@deepseek-ai\/dsh-host-theme/)

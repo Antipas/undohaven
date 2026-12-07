@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+`undohaven guard repair quarantine --session <id> --yes` and `undohaven guard undo quarantine` are the Pro poison-message quarantine. `guard sessions` and `guard fault` stay free and only name the event and the error class. `undohaven upgrade` flags config keys the target version ignores. `undohaven guard config` lists patch backups by time and differing key names, not file contents. No version bump in this change.
+
 `undohaven doctor` reports a read-only startup checkup, including shadowed official packages and a 0.2.3-alpha.3 hint. `undohaven doctor repair` and `undohaven doctor undo` are the Pro repair. `undohaven rescue` scans from outside the host; `rescue disable` and `rescue undo` are the Pro row disable. `undohaven drop` and `undohaven take`.
 
 `undohaven rescue sessions` and `undohaven guard sessions` are the read-only bad-session exam. `undohaven guard preflight <plugin-dir>` blocks a plugin that would append a surface message from `agent/pre-step`. `undohaven guard repair` and `undohaven guard undo` are the v4 Pro repair: snapshot first, keep the original, then the host session restore, or roll back.

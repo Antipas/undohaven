@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { HouhuiError } from './errors.js'
 import { applyDisabledFlags } from './plugins.js'
@@ -44,6 +44,99 @@ export function sessionBreakHits(source, file = 'plugin') {
     if (bodyAt >= 0) add(start + bodyAt + 1)
   }
   return hits
+}
+
+const INBOX_CALL = /\.\s*(followup|steer|inject|send)\s*\(/g
+
+function inboxArgument(text, openParen) {
+  const slice = text.slice(openParen, openParen + 700)
+  const brace = slice.indexOf('{')
+  if (brace < 0 || brace > 80) return 'unseen'
+  const between = slice.slice(0, brace)
+  if (/createUserMessage\s*\(\s*$/.test(between) || /createMessage\s*\(\s*$/.test(between)) return 'ok'
+  let depth = 0
+  let end = brace
+  for (; end < slice.length; end += 1) {
+    if (slice[end] === '{') depth += 1
+    else if (slice[end] === '}') {
+      depth -= 1
+      if (depth === 0) break
+    }
+  }
+  const body = slice.slice(brace, end + 1)
+  if (/\brole\s*:/.test(body) && /\bid\s*:/.test(body)) return 'ok'
+  return 'missing'
+}
+
+/** Every inbox call. `inbox-missing-role` is a literal that omits role or id. */
+export function inboxCallHits(source, file = 'plugin') {
+  const text = String(source || '')
+  const hits = []
+  const re = new RegExp(INBOX_CALL.source, 'g')
+  let match
+  while ((match = re.exec(text))) {
+    const openParen = match.index + match[0].length - 1
+    const verdict = inboxArgument(text, openParen)
+    const line = text.slice(0, match.index).split('\n').length
+    hits.push({
+      file,
+      line,
+      call: match[1],
+      pattern: verdict === 'missing' ? 'inbox-missing-role' : (verdict === 'ok' ? 'inbox-call' : 'inbox-unseen-role'),
+    })
+    if (hits.length >= 8) break
+  }
+  return hits
+}
+
+export function inboxShapeHits(source, file = 'plugin') {
+  return inboxCallHits(source, file).filter((hit) => hit.pattern === 'inbox-missing-role')
+}
+
+async function collectSourceHits(dir, pick) {
+  const hits = []
+  let seen = 0
+  let incomplete = false
+  async function walk(current) {
+    if (incomplete) return
+    let entries = []
+    try {
+      entries = await readdir(current, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (entry.name === 'node_modules' || entry.name === '.git') continue
+      if (entry.isSymbolicLink()) continue
+      const abs = join(current, entry.name)
+      if (entry.isDirectory()) {
+        if (await escapesTree(current, abs)) continue
+        await walk(abs)
+        continue
+      }
+      if (!entry.isFile() || !SOURCE_EXT.test(entry.name)) continue
+      seen += 1
+      if (seen > RISK_FILES) {
+        incomplete = true
+        return
+      }
+      let buf
+      try {
+        buf = await readFile(abs)
+      } catch {
+        continue
+      }
+      if (buf.length > RISK_BYTES) {
+        incomplete = true
+        continue
+      }
+      const rel = relative(dir, abs).replaceAll('\\', '/')
+      hits.push(...pick(buf.toString('utf8'), rel))
+      if (hits.length >= 8) return
+    }
+  }
+  await walk(dir)
+  return { hits, incomplete }
 }
 
 async function collectSessionBreakHits(dir) {
@@ -96,23 +189,65 @@ export async function preflightPlugin(dir) {
     throw new HouhuiError('need_plugin', '用法：undohaven guard preflight <插件目录>', 'Usage: undohaven guard preflight <plugin-dir>')
   }
   const { hits, incomplete } = await collectSessionBreakHits(dir)
+  const inbox = await collectSourceHits(dir, inboxShapeHits)
   const block = hits.length > 0
+  const inboxFlag = inbox.hits.length > 0
+  const inboxNote = inboxFlag
+    ? {
+      zh: '这个插件调用了 inbox（followup/steer/inject/send），对象里没有 role 或 id。安装没有硬拦。这种写法会把会话写成永久 422。写入侧可以用 dsh plugin add github:argszero/dsh-message-shape-guard#v0.1.0。',
+      en: 'This plugin calls the inbox API (followup/steer/inject/send) without role or id. Install is not hard-blocked. That write can leave a session on a permanent 422. For write-side prevention: dsh plugin add github:argszero/dsh-message-shape-guard#v0.1.0.',
+    }
+    : null
   return {
     block,
-    incomplete: incomplete && !block,
-    pattern: block ? 'pre-step-surface-append' : null,
+    inboxFlag,
+    incomplete: (incomplete || inbox.incomplete) && !block && !inboxFlag,
+    pattern: block ? 'pre-step-surface-append' : (inboxFlag ? 'inbox-missing-role' : null),
     hits: hits.slice(0, 8),
+    inboxHits: inbox.hits.slice(0, 8),
     zh: block
       ? '这个插件可能在新会话的第一轮把 surface 写坏。安装已拦截。'
-      : incomplete
-        ? '没有在已读的源码里看到这个写法，但包没有读完，不能当成安全。'
-        : '没有看到会弄坏新会话的 pre-step surface 写入。',
+      : inboxNote
+        ? inboxNote.zh
+        : incomplete
+          ? '没有在已读的源码里看到这个写法，但包没有读完，不能当成安全。'
+          : '没有看到会弄坏新会话的 pre-step surface 写入。',
     en: block
       ? 'This plugin may break a new session on the first turn by appending a surface event from agent/pre-step. Install is blocked.'
-      : incomplete
-        ? 'The checked files did not show that pattern, but the package was not read completely, so this is not a clean bill.'
-        : 'No session-breaking pre-step surface append was found.',
+      : inboxNote
+        ? inboxNote.en
+        : incomplete
+          ? 'The checked files did not show that pattern, but the package was not read completely, so this is not a clean bill.'
+          : 'No session-breaking pre-step surface append was found.',
   }
+}
+
+export async function suspectInboxPlugins(dshHome) {
+  const plugins = await listInstalledPlugins(dshHome)
+  const rows = []
+  for (const plugin of plugins) {
+    if (!plugin.dir) continue
+    const found = await collectSourceHits(plugin.dir, inboxCallHits)
+    if (!found.hits.length) continue
+    let mtimeMs = 0
+    try {
+      mtimeMs = (await stat(plugin.dir)).mtimeMs
+    } catch {
+      mtimeMs = 0
+    }
+    rows.push({
+      name: plugin.name,
+      version: plugin.version,
+      profile: plugin.profile,
+      installedAt: mtimeMs ? new Date(mtimeMs).toISOString() : null,
+      mtimeMs,
+      calls: [...new Set(found.hits.map((hit) => hit.call))],
+      missingIdentity: found.hits.some((hit) => hit.pattern === 'inbox-missing-role'),
+      files: [...new Set(found.hits.map((hit) => hit.file))].slice(0, 4),
+    })
+  }
+  rows.sort((a, b) => b.mtimeMs - a.mtimeMs)
+  return rows.slice(0, 8).map(({ mtimeMs, ...row }) => row)
 }
 
 export const GUARD_SEED = [
@@ -348,18 +483,21 @@ export async function scanGuard(opts) {
       blocked.push({ name: plugin.name, version: plugin.version, profile: plugin.profile, advisory: hit })
       if (opts.disable !== false) await disableBlocked(opts.dshHome, plugin)
     }
-    let risk = null
+    const risks = []
     if (plugin.dir) {
       try {
         const checked = await collectSessionBreakHits(plugin.dir)
-        if (checked.hits.length) risk = 'pre-step-surface-append'
+        if (checked.hits.length) risks.push('pre-step-surface-append')
+        const inbox = await collectSourceHits(plugin.dir, inboxShapeHits)
+        if (inbox.hits.length) risks.push('inbox-missing-role')
       } catch {
-        risk = null
+        /* the scan still records the plugin */
       }
     }
-    if (risk) {
-      sessionRisk.push({ name: plugin.name, version: plugin.version, profile: plugin.profile, pattern: risk })
+    for (const pattern of risks) {
+      sessionRisk.push({ name: plugin.name, version: plugin.version, profile: plugin.profile, pattern })
     }
+    const risk = risks[0] || null
     const history = Array.isArray(before?.history) ? before.history.slice() : []
     if (snapshotId && !history.some((item) => item.snapshotId === snapshotId)) {
       history.push({

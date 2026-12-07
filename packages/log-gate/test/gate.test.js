@@ -46,6 +46,27 @@ test('patch reader sees the official switches and this gate', () => {
   assert.deepEqual(plugins.find((row) => row.id === 'log-gate').config.rules, ['secret-proj'])
 })
 
+test('patch reader does not keep MCP env or header values', () => {
+  const secret = 'super-secret-token-value'
+  const plugins = readPatchPlugins(`
+- id: mcp
+  config:
+    env:
+      GITHUB_TOKEN: ${secret}
+    headers:
+      Authorization: Bearer ${secret}
+    enabled: true
+- id: log-gate
+  config:
+    mode: listed
+    rules:
+      - secret-proj
+`)
+  assert.equal(JSON.stringify(plugins).includes(secret), false)
+  assert.equal(plugins.find((row) => row.id === 'mcp').config.enabled, true)
+  assert.deepEqual(plugins.find((row) => row.id === 'log-gate').config.rules, ['secret-proj'])
+})
+
 test('audit report names switches, catch-up, and UndoHaven', async () => {
   const root = await mkdtemp(join(tmpdir(), 'log-gate-'))
   const dsh = join(root, 'dsh')

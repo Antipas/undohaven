@@ -7,6 +7,7 @@ import { safeJoin } from './paths.js'
 import { applyDisabledFlags } from './plugins.js'
 import { readPrompts, writePrompts } from './prompts.js'
 import { atomicWrite } from './store.js'
+import { PATCH_SENSITIVE_NOTE, listPatchBackups } from './config-guard.js'
 import { parseYaml } from './yaml.js'
 
 /**
@@ -204,21 +205,31 @@ export async function inspectWipedProfiles(dshHome) {
       bakAbs: bak.abs,
     })
   }
-  const prompt = profiles.length ? wipePrompt(profiles) : null
-  return { profiles, prompt }
+  const backups = profiles.length ? (await listPatchBackups(dshHome)).filter((row) => profiles.some((item) => item.profile === row.profile)) : []
+  const prompt = profiles.length ? wipePrompt(profiles, backups) : null
+  return { profiles, prompt, backups }
 }
 
-export function wipePrompt(profiles) {
+export function wipePrompt(profiles, backups = []) {
   const names = profiles.map((item) => item.profile).join(', ')
   const bak = profiles.map((item) => `${item.profile}/${item.bak}`).join(', ')
   const command = profiles.length === 1
     ? `undohaven guard config-restore --profile ${profiles[0].profile}`
     : 'undohaven guard config'
+  const safeBackups = (backups || []).map((row) => ({
+    profile: row.profile,
+    name: row.name,
+    stamp: row.stamp,
+    at: row.at,
+    keys: row.keys || [],
+  }))
   return {
-    zh: `你的设置被官方救援移走了。${names} 的 cordis.patch.yml 现在是空模板 []，原来的文件在 ${bak}。可以按条目还原：语言、主题、模型这些宿主设置会回来，第三方插件保持关闭，等你逐个打开。这是非官方的第三方工具，不能保证每次都还原成功。`,
-    en: `Your settings were moved by the startup recovery button. cordis.patch.yml in ${names} is the empty template [], and the previous file is ${bak}. You can restore entry by entry: host settings such as language, theme, and model come back, and third-party plugins stay disabled until you turn each one on. This is an unofficial third-party tool and does not repair every case.`,
+    zh: `你的设置被官方救援移走了。${names} 的 cordis.patch.yml 现在是空模板 []，原来的文件在 ${bak}。可以按条目还原：语言、主题、模型这些宿主设置会回来，第三方插件保持关闭，等你逐个打开。备份内容不会显示，只有时间和有差异的键名。这是非官方的第三方工具，不能保证每次都还原成功。`,
+    en: `Your settings were moved by the startup recovery button. cordis.patch.yml in ${names} is the empty template [], and the previous file is ${bak}. You can restore entry by entry: host settings such as language, theme, and model come back, and third-party plugins stay disabled until you turn each one on. Backup contents are not shown, only the time and the names of keys that differ. This is an unofficial third-party tool and does not repair every case.`,
     command,
+    note: PATCH_SENSITIVE_NOTE,
     profiles: profiles.map((item) => ({ profile: item.profile, bak: item.bak, rel: item.rel })),
+    backups: safeBackups,
   }
 }
 

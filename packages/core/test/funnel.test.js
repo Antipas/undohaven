@@ -12,6 +12,10 @@ test('anonymous funnel is opt-in and strips paths', async () => {
   assert.equal(funnelOptedIn({ funnelOptIn: true }, { UNDOHAVEN_FUNNEL: '0' }), false)
   assert.deepEqual(anonymousMeta('limit_hit', { reason: 'device', path: '/tmp/secret' }), { reason: 'device' })
   assert.deepEqual(anonymousMeta('install', { path: '/tmp/secret' }), null)
+  assert.deepEqual(anonymousMeta('rollback', {
+    scope: 'config',
+    patch: 'cordis.patch.yml\nGITHUB_TOKEN: super-secret-token-value\n',
+  }), { scope: 'config' })
   const dir = await mkdtemp(join(tmpdir(), 'funnel-'))
   const skipped = await reportAnonymousEvent(dir, 'install', null, {})
   assert.equal(skipped.reason, 'opt-out')

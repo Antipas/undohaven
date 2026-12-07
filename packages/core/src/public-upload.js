@@ -59,6 +59,7 @@ function sensitiveCategories(text) {
   add('ssh', /(?:^|[\s'"=:@])~?\/?(?:[^\s'"]*\/)?\.ssh\//)
   add('session log', /(?:^|[\s'"=:@/])sessions\/[^\s'"]+\.(?:jsonl(?:\.zstd)?|log|txt)(?=$|[\s'"])/i)
   add('undohaven keys', /undohaven\/keys\.json/)
+  add('cordis.patch.yml', /cordis\.patch\.yml(?:\.bak-\d+)?(?=$|[\s'"])/)
   return [...new Set(found)]
 }
 
