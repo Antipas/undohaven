@@ -6,6 +6,7 @@ import { createSnapshot, readSnapshotEntry } from './engine.js'
 import { safeJoin } from './paths.js'
 import { applyDisabledFlags } from './plugins.js'
 import { readPrompts, writePrompts } from './prompts.js'
+import { writeReplacing } from './safe-write.js'
 import { atomicWrite } from './store.js'
 import { PATCH_SENSITIVE_NOTE, listPatchBackups } from './config-guard.js'
 import { parseYaml } from './yaml.js'
@@ -15,6 +16,8 @@ import { parseYaml } from './yaml.js'
  * startup recovery button has moved that file aside and left the empty
  * template. Host rows come back as they were. Third-party rows from that
  * backup stay disabled until the user turns each one on.
+ * Restoring the file unlinks a hard link first. If that unlink fails, the
+ * path is left unchanged so another name of the same inode is not edited.
  */
 
 const BAK_NAME = /^cordis\.patch\.yml\.bak-(\d+)$/
@@ -437,7 +440,14 @@ export async function restoreProfileConfig(opts) {
     select: () => false,
     extraFiles: [{ rel, bytes: Buffer.from(current), root: 'dsh' }],
   })
-  await atomicWrite(abs, applied.text)
+  const placed = await writeReplacing(abs, applied.text)
+  if (!placed.ok) {
+    throw new HouhuiError(
+      'hard_link',
+      `没有写回 cordis.patch.yml：它是硬链接（nlink ${placed.nlink}），断开失败。没有顺着链接改到别的文件。`,
+      placed.warning || 'Skipped a hard link.',
+    )
+  }
   if (from === 'bak') await rememberProfileWipe({ dataDir: opts.dataDir, dshHome: opts.dshHome })
   return {
     snapshotId: snapshot.id,

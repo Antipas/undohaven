@@ -32,11 +32,11 @@ pi install npm:pi-undohaven
 
 Versions in this tree:
 
-- `packages/core` — `undohaven-core` 0.1.15
-- `packages/cli` — `undohaven` 0.1.14 (`npx undohaven` also works)
-- `packages/plugin` — `dsh-undohaven` 0.1.12
-- `packages/pi` — `pi-undohaven` 0.1.2
-- `packages/opencode` — `opencode-undohaven` 0.1.0
+- `packages/core` — `undohaven-core` 0.1.18
+- `packages/cli` — `undohaven` 0.1.17 (`npx undohaven` also works)
+- `packages/plugin` — `dsh-undohaven` 0.1.15
+- `packages/pi` — `pi-undohaven` 0.1.3
+- `packages/opencode` — `opencode-undohaven` 0.1.2
 - `packages/log-gate` — `dsh-log-gate` 0.1.7
 
 `npx undohaven init` creates a local key and the first encrypted snapshot. Local snapshots need no account; keys stay on the machine. Compatibility declared in the dsh plugin packages: dsh `>=0.2.1-rc.5 <0.3.0`, Node.js `>=24.9`. `undohaven-core` and `pi-undohaven` also run on Node >= 22.19.
@@ -59,7 +59,7 @@ The Worker handler is `packages/core/src/drop-worker.js`. Mount it on the existi
 
 When dsh will not start, `undohaven rescue` reads the profile and the startup log without loading the host. It names a plugin that declared `@deepseek-ai/dsh-*` as its own dependency, and it names required plugins when the log has their ids. Pro can run `undohaven rescue disable` after an encrypted snapshot; `undohaven rescue undo` writes that snapshot back. `undohaven rescue list` and `undohaven rescue --to <id>` still list snapshots and write that profile's `package.json`, `pnpm-lock.yaml`, and `cordis.patch.yml` back. `undohaven guard history <plugin>` lists recorded points. Pro can run `undohaven guard rollback <plugin> --to <snapshot-or-version>` to put one package spec back.
 
-`undohaven rescue sessions` and `undohaven guard sessions` read v4 session logs without changing them. When a broken record's `source.kind` is `plugin:<id>`, the exam names that plugin. `undohaven guard preflight <plugin-dir>` is the before-install check: it blocks a package that appends a `user/message`, `assistant/message`, `developer/message`, or `tool/result` from `agent/pre-step`. Pro `undohaven guard repair` is the same product, not a separate price. It encrypts a snapshot, renames the original log to `.corrupt-<time>`, then applies two repairs: a surface event that landed before the protected system head is moved after that head and sequence numbers are packed, and a `turn/end` with `reason: null` becomes `{kind:"interrupted"}` in that frame only. The host's `restoreReleasedV4Artifact` has to accept the file. If it does not, or it cannot be loaded, the snapshot is written back. `undohaven guard undo` writes that snapshot back later. Empty tool-call ids and string `agent/inbox/spliced` inserts are reported and left unchanged.
+`undohaven rescue sessions` and `undohaven guard sessions` read v4 session logs without changing them. When a broken record's `source.kind` is `plugin:<id>`, the exam names that plugin. A `tool/result` that sits outside an open turn is reported too, and an event type outside the framework vocabulary is attributed to the plugin that appends it when that plugin is installed. `undohaven guard preflight <plugin-dir>` is the before-install check. It blocks a package that appends a `user/message`, `assistant/message`, `developer/message`, or `tool/result` from `agent/pre-step`. It also flags in red a package that `session.append`s an event type outside the framework vocabulary. Pro `undohaven guard repair` is the same product, not a separate price. It encrypts a snapshot, keeps the original log as `.corrupt-<time>` (a copy when the path is a hard link), then applies three repairs: a surface event that landed before the protected system head is moved after that head and sequence numbers are packed, a `turn/end` with `reason: null` becomes `{kind:"interrupted"}` in that frame only, and a `tool/result` outside an open turn becomes `session/title` with the same `seq` and `time`. The host's `restoreReleasedV4Artifact` has to accept the file. If it does not, or it cannot be loaded, the snapshot is written back. `undohaven guard undo` writes that snapshot back later. Empty tool-call ids, string `agent/inbox/spliced` inserts, and unknown event types are reported and left unchanged. Restore and repair do not write through a hard link: when `nlink` is greater than 1 the path is unlinked first, or the write is skipped and reported. `undohaven guard update` waits until no turn is open, records any turn that is still running, and `undohaven guard resume` (also the plugin after the restart) prompts to continue those turns. A session that was cut off again after each of its last three resumes is left alone.
 
 `npx undohaven doctor` (and `undohaven doctor`) is a startup checkup that does not need dsh to be running. Without Pro it only reports. Pro repair takes an encrypted snapshot of the profile first; `undohaven doctor undo` writes that snapshot back. See `docs/doctor.md`.
 

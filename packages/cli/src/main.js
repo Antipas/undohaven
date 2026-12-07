@@ -60,6 +60,8 @@ import {
   quarantinePoisonSessions,
   listPatchBackups,
   scanRenamedConfig,
+  prepareGuardUpdate,
+  resumeAfterGuardUpdate,
   rotatePassphrase,
   saveConfig,
   collectPluginState,
@@ -286,7 +288,7 @@ async function cmdDoctorRepair(ctx, flags) {
       `Encrypted snapshot ${result.snapshotId} was taken before the repair. Undo: undohaven doctor undo. Removed half-extracted directories are not put back.`,
     )
     : bi('没有可以自动修的项目。', 'Nothing repairable was found.')
-  const detail = (result.actions || []).map((action) => `${action.action || 'action'} ${action.profile || ''} ${action.path || ''}`.trim())
+  const detail = (result.actions || []).map((action) => `${action.action || 'action'} ${action.profile || ''} ${action.bundle || ''} ${action.path || ''}`.trim())
   const installs = (result.install || []).map((item) => `install ${item.profile}: ${item.installed ? 'ok' : item.reason}`)
   const text = [summary, ...detail, ...installs].filter(Boolean).join('\n')
   emit(ctx, { text, ...result, tier })
@@ -432,7 +434,10 @@ async function cmdRestore(ctx, flags) {
     env: ctx.env,
   })
   emit(ctx, {
-    text: bi(`已恢复 ${result.files} 个文件，来自 ${result.id}${result.safetyId ? `。恢复前安全快照 ${result.safetyId}` : ''}`, `Restored ${result.files} files from ${result.id}${result.safetyId ? `. Safety snapshot ${result.safetyId}` : ''}`),
+    text: bi(
+      `已恢复 ${result.files} 个文件，来自 ${result.id}${result.safetyId ? `。恢复前安全快照 ${result.safetyId}` : ''}${(result.hardLinks || []).some((item) => item.skipped) ? `。跳过了 ${(result.hardLinks || []).filter((item) => item.skipped).length} 个硬链接，没有顺着链接改到别的文件。` : ''}`,
+      `Restored ${result.files} files from ${result.id}${result.safetyId ? `. Safety snapshot ${result.safetyId}` : ''}${(result.hardLinks || []).some((item) => item.skipped) ? `. Skipped ${(result.hardLinks || []).filter((item) => item.skipped).length} hard link(s) and did not write through them.` : ''}`,
+    ),
     ok: true,
     ...result,
     safetyCloudError: result.safetyCloudError ? String(result.safetyCloudError.message || result.safetyCloudError) : null,
@@ -890,8 +895,8 @@ async function cmdRescueScan(ctx, flags) {
     if (report.findings.length === 0) console.log(bi('没有发现把宿主包写成依赖的插件。', 'No plugin declares a host package as its own dependency.'))
     for (const item of report.findings) console.log(formatStartupFinding(item))
     console.log(bi(
-      '停用嫌疑插件：undohaven rescue disable（Pro，先加密快照）。回到一份快照：undohaven rescue --to <id>。撤销刚才的停用：undohaven rescue undo。',
-      'Disable the suspect: undohaven rescue disable (Pro, snapshot first). Roll back to a snapshot: undohaven rescue --to <id>. Undo the disable: undohaven rescue undo.',
+      '停用嫌疑插件：undohaven rescue disable（Pro，先加密快照）。官方插件被市场拒绝卸载（not-removable）时，用 undohaven doctor repair 强制移走被顶替的宿主包。回到一份快照：undohaven rescue --to <id>。撤销刚才的停用：undohaven rescue undo。',
+      'Disable the suspect: undohaven rescue disable (Pro, snapshot first). When the marketplace refuses an official plugin (not-removable), undohaven doctor repair moves the replaced host packages aside. Roll back to a snapshot: undohaven rescue --to <id>. Undo the disable: undohaven rescue undo.',
     ))
   }
   return report.ok ? 0 : 1
@@ -922,7 +927,9 @@ async function cmdRescueDisable(ctx, flags) {
 
 function formatSessionFinding(item) {
   const cause = item.plugin ? `cause ${item.sourceKind || 'plugin'} plugin ${item.plugin}` : (item.sourceKind ? `source ${item.sourceKind}` : '')
-  return `${item.sessionId}  ${item.code}  seq ${item.seq ?? '-'}  ${item.type || '-'}  ${cause}`.trim()
+  const pending = item.pending ? ' needs-repair' : ''
+  const bak = item.bak ? ` bak ${item.bak}` : ''
+  return `${item.sessionId}  ${item.code}${pending}  seq ${item.seq ?? '-'}  ${item.type || '-'}  ${cause}${bak}`.trim()
 }
 
 async function cmdSessionExam(ctx, flags, from) {
@@ -1178,14 +1185,48 @@ async function cmdGuard(ctx, flags, positionals) {
     return 0
   }
   if (action === 'sessions') return cmdSessionExam(ctx, flags, 'guard')
+  if (action === 'update' || action === 'resume') {
+    const waitRaw = flags.wait
+    const timeoutMs = action === 'resume'
+      ? 0
+      : (waitRaw == null || waitRaw === true ? 15000 : Number(waitRaw))
+    if (action === 'update' && (!Number.isFinite(timeoutMs) || timeoutMs < 0 || timeoutMs > 120000)) {
+      throw new HouhuiError('bad_wait', '等待毫秒数要在 0 和 120000 之间。', 'Wait must be between 0 and 120000 milliseconds.')
+    }
+    if (action === 'update') {
+      const journal = await prepareGuardUpdate({
+        dshHome: ctx.dshHome,
+        dataDir: ctx.dataDir,
+        timeoutMs,
+      })
+      const text = journal.idle
+        ? bi(
+          `现在没有在跑的回合（等了 ${journal.waitedMs} ms）。可以更新 Guard。更新会重启 dsh。`,
+          `No turn is running (waited ${journal.waitedMs} ms). Guard can update. The update restarts dsh.`,
+        )
+        : bi(
+          `还有 ${journal.turns.length} 个回合在跑。已记下。更新会重启 dsh，重启后运行 undohaven guard resume。`,
+          `Recorded ${journal.turns.length} in-flight turn(s). The update restarts dsh. After it, run undohaven guard resume.`,
+        )
+      emit(ctx, { text, ...journal })
+      return journal.idle ? 0 : 2
+    }
+    const result = await resumeAfterGuardUpdate({ dshHome: ctx.dshHome, dataDir: ctx.dataDir })
+    const lines = result.prompts.map((item) => `${item.sessionId}  ${item.prompt}`)
+    const skipped = result.skipped.map((item) => `${item.sessionId}  skipped (${item.reason})`)
+    const text = [...lines, ...skipped].join('\n') || bi('没有需要续跑的回合。', 'No turn needs to be continued.')
+    emit(ctx, { text, ...result })
+    return 0
+  }
   if (action === 'preflight') {
     const dir = positionals[1]
     if (!dir) throw new HouhuiError('need_plugin', '用法：undohaven guard preflight <插件目录>', 'Usage: undohaven guard preflight <plugin-dir>')
-    const result = await preflightPlugin(dir)
+    const shipped = await readShippedRelease({ ...doctorOpts(ctx, flags), env: ctx.env })
+    const result = await preflightPlugin(dir, { platform: process.platform, hostVersion: shipped.version })
     emit(ctx, { text: bi(result.zh, result.en), ...result })
     if (result.block) return 1
     if (result.inboxFlag) return 3
-    if (result.incomplete) return 2
+    if (result.warn || result.incomplete) return 2
     return 0
   }
   if (action === 'repair') return cmdGuardRepair(ctx, flags, positionals, tier)
@@ -1322,7 +1363,11 @@ async function cmdGuard(ctx, flags, positionals) {
   const lines = [
     `tier ${result.tier}`,
     ...result.blocked.map((item) => `blocked ${item.name}@${item.version} ${item.advisory.url}`),
-    ...(result.sessionRisk || []).map((item) => `session-risk ${item.name}@${item.version}: may break new sessions (${item.pattern})`),
+    ...(result.sessionRisk || []).map((item) => {
+      const patterns = item.patterns?.length ? item.patterns.join(', ') : item.pattern
+      const prefix = item.level === 'red' ? 'RED' : 'session-risk'
+      return `${prefix} ${item.name}@${item.version}: ${patterns}`
+    }),
     ...result.changes.map((item) => formatGuardChange(item)),
     ROLLBACK_LIMIT,
   ]
@@ -1413,6 +1458,8 @@ function help() {
     'undohaven guard undo [400|sessions|quarantine]',
     'undohaven guard config',
     'undohaven guard config-restore --profile <name> [--item <id>] [--from bak|<snapshot>]',
+    'undohaven guard update [--wait ms]',
+    'undohaven guard resume',
     'undohaven drop <file> [--hours 1|6|24|48]',
     'undohaven take <url> [--output path]',
     'undohaven migrate-machine --to <id>',

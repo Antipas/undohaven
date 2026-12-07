@@ -1,4 +1,4 @@
-import { lstat, readdir, readFile, rm, stat, writeFile, open } from 'node:fs/promises'
+import { lstat, readdir, readFile, rm, stat, open } from 'node:fs/promises'
 import { basename, join, sep } from 'node:path'
 import { HouhuiError } from './errors.js'
 import { createFileSnapshot, restoreFileSnapshot } from './filesnap.js'
@@ -6,11 +6,13 @@ import { assertDshStopped } from './lock.js'
 import { applyDisabledFlags } from './plugins.js'
 import { isAlwaysSecret } from './scan.js'
 import { atomicWrite } from './store.js'
+import { writeReplacing } from './safe-write.js'
 import { parseYaml } from './yaml.js'
 import { runProcess } from './proc.js'
 import { inspectRenamedConfigText } from './config-guard.js'
-import { inspectProfileCompat, inspectStartupLogs, rescueScan, shadowSnapshotFiles, runOfficialRemove } from './doctor-compat.js'
+import { inspectProfileCompat, inspectStartupLogs, rescueScan, shadowSnapshotFiles, runOfficialRemove, forceRemoveOfficialOverlay } from './doctor-compat.js'
 import { detectDshVersions } from './versions.js'
+import { isolateMissingWorkspaceIds } from './items.js'
 
 /**
  * External startup checkup. dsh often cannot start when these are wrong, so
@@ -38,6 +40,8 @@ export const OFFICIAL_BUNDLES = Object.freeze([
 export const DOCTOR_LINKS = Object.freeze({
   bundle: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14408',
   bom: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14459',
+  bomPowerShell: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14851',
+  workspaceOrder: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14873',
   sourceKind: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14411',
   bak: 'https://github.com/deepseek-ai/deepseek-harness/discussions/14400',
 })
@@ -404,9 +408,9 @@ async function inspectPackage(dshHome, profile, shipped) {
       repairable: true,
       quote: DOCTOR_QUOTES.bom,
       url: DOCTOR_LINKS.bom,
-      detail: { file: 'package.json' },
-      zh: 'profile 的 package.json 开头是 UTF-8 BOM（EF BB BF）。readProfileManifest 直接 JSON.parse，启动会崩。',
-      en: 'The profile package.json starts with a UTF-8 BOM (EF BB BF). readProfileManifest calls JSON.parse on the raw text, and startup crashes.',
+      detail: { file: 'package.json', also: DOCTOR_LINKS.bomPowerShell },
+      zh: 'profile 的 package.json 开头是 UTF-8 BOM（EF BB BF）。readProfileManifest 直接 JSON.parse，启动会崩，报 Unexpected token \\uFEFF。Windows PowerShell 5.1 的 -Encoding UTF8 就会写成这样。',
+      en: 'The profile package.json starts with a UTF-8 BOM (EF BB BF). readProfileManifest calls JSON.parse on the raw text, and startup crashes with Unexpected token \\uFEFF. Windows PowerShell 5.1 -Encoding UTF8 writes that BOM. https://github.com/deepseek-ai/deepseek-harness/discussions/14851',
     }))
   } else if (kind) {
     findings.push(finding({
@@ -817,6 +821,17 @@ async function removeTmp(dshHome, rel) {
   return true
 }
 
+async function writeProfile(path, data) {
+  const placed = await writeReplacing(path, data)
+  if (!placed.ok) {
+    throw new HouhuiError(
+      'hard_link',
+      `没有写入，这个路径是硬链接（nlink ${placed.nlink}）。没有顺着链接改到别的文件。`,
+      placed.warning || 'Skipped a hard link.',
+    )
+  }
+}
+
 function safeProfilePath(dshHome, rel) {
   if (typeof rel !== 'string' || rel.split('/').some((part) => part === '..' || part === '')) {
     throw new HouhuiError('bad_path', '路径不安全', `Refusing path ${rel}`)
@@ -832,7 +847,7 @@ async function writePackage(pkgPath, buf, pins) {
     pkg = JSON.parse(stripped.toString('utf8'))
   } catch {
     if (hadBom) {
-      await writeFile(pkgPath, stripped)
+      await writeProfile(pkgPath, stripped)
       return { wrote: 'strip_bom', pinsChanged: false }
     }
     return { wrote: null, pinsChanged: false }
@@ -840,7 +855,7 @@ async function writePackage(pkgPath, buf, pins) {
   const names = Object.keys(pins)
   if (!names.length) {
     if (!hadBom) return { wrote: null, pinsChanged: false }
-    await writeFile(pkgPath, stripped)
+    await writeProfile(pkgPath, stripped)
     return { wrote: 'strip_bom', pinsChanged: false }
   }
   pkg.dependencies = { ...(pkg.dependencies || {}) }
@@ -852,7 +867,7 @@ async function writePackage(pkgPath, buf, pins) {
     }
   }
   if (!pinsChanged && !hadBom) return { wrote: null, pinsChanged: false }
-  await writeFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
+  await writeProfile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
   return { wrote: pinsChanged ? 'pin_bundles' : 'strip_bom', pinsChanged }
 }
 
@@ -868,7 +883,23 @@ export async function repairStartup(opts) {
   }
   const env = opts.env || process.env
   const report = await startupCheckup(opts.dshHome, opts)
+  const workspace = await readWorkspaceDocument(opts.dshHome)
+  const workspaceFix = workspace?.doc ? isolateMissingWorkspaceIds(workspace.doc) : { changed: false, missing: [] }
   const repairable = report.findings.filter((item) => item.repairable)
+  if (workspaceFix.changed) {
+    repairable.push({
+      level: 'error',
+      code: 'workspace_order_missing',
+      path: 'storages/workspace.json',
+      profile: null,
+      repairable: true,
+      quote: `workspace registry order references missing workspace '${workspaceFix.missing[0]}'`,
+      url: DOCTOR_LINKS.workspaceOrder,
+      detail: { missing: workspaceFix.missing },
+      zh: `global.workspaceIds 里有对不上 tables.workspaces 的 id（${workspaceFix.missing.join(', ')}）。启动会报 registry order references missing workspace，全部工作区都会被藏起来。修复只拿掉对不上的 id，其余工作区和会话留着。`,
+      en: `global.workspaceIds lists an id with no tables.workspaces entry (${workspaceFix.missing.join(', ')}). Startup reports registry order references missing workspace and hides every workspace. Repair removes only the unmatched id. The other workspaces and their sessions stay.`,
+    })
+  }
   if (repairable.length === 0) {
     return {
       ok: true,
@@ -896,6 +927,15 @@ export async function repairStartup(opts) {
     if (seenRel.has(file.rel)) continue
     seenRel.add(file.rel)
     uniqueFiles.push(file)
+  }
+  if (workspaceFix.changed && workspace) {
+    uniqueFiles.push({
+      root: 'dsh',
+      rel: 'storages/workspace.json',
+      abs: workspace.abs,
+      mtimeMs: workspace.st.mtimeMs,
+      mode: workspace.st.mode,
+    })
   }
   const record = typeof opts.snapshot === 'function'
     ? await opts.snapshot(uniqueFiles)
@@ -929,7 +969,7 @@ export async function repairStartup(opts) {
     const patchBak = mine.find((item) => item.code === 'empty_template' && item.detail.file === 'cordis.patch.yml' && item.detail.bak)
     if (packageBak) {
       const bakPath = safeProfilePath(opts.dshHome, `profiles/${profile}/${packageBak.detail.bak}`)
-      await writeFile(pkgPath, stripUtf8Bom(await readFile(bakPath)))
+      await writeProfile(pkgPath, stripUtf8Bom(await readFile(bakPath)))
       actions.push({ profile, action: 'restore_package', bak: packageBak.detail.bak })
     }
     if (patchBak) {
@@ -947,12 +987,12 @@ export async function repairStartup(opts) {
       } else {
         const bakPath = safeProfilePath(opts.dshHome, `profiles/${profile}/${patchBak.detail.bak}`)
         const restored = disableThirdPartyRows(stripUtf8Bom(await readFile(bakPath)).toString('utf8'))
-        await writeFile(patchPath, restored.text)
+        await writeProfile(patchPath, restored.text)
         actions.push({ profile, action: 'restore_patch', via: 'builtin', disabled: restored.disabled })
       }
     } else if (mine.some((item) => item.code === 'utf8_bom' && item.detail.file === 'cordis.patch.yml')) {
       const current = await readFile(patchPath)
-      await writeFile(patchPath, stripUtf8Bom(current))
+      await writeProfile(patchPath, stripUtf8Bom(current))
       actions.push({ profile, action: 'strip_patch_bom' })
     }
     const pins = {}
@@ -997,18 +1037,50 @@ export async function repairStartup(opts) {
     }
     const seenBundles = new Set()
     for (const item of mine) {
-      if (item.code !== 'shadowed_official' || !item.detail.remove) continue
-      if (seenBundles.has(item.detail.remove)) continue
-      seenBundles.add(item.detail.remove)
+      const bundle = item.code === 'shadowed_official'
+        ? item.detail.remove
+        : (item.code === 'unsupported_bundle_platform' && item.detail.official ? item.detail.name : null)
+      if (!bundle || seenBundles.has(bundle)) continue
+      seenBundles.add(bundle)
       const removed = await runOfficialRemove({
         profile,
-        bundle: item.detail.remove,
+        bundle,
         dshHome: opts.dshHome,
         env,
         removeBundle: opts.removeBundle,
       })
-      actions.push({ profile, action: 'remove_bundle', bundle: item.detail.remove, command: removed.command, removed: removed.removed, reason: removed.reason })
+      if (removed.removed || removed.reason === 'skipped' || removed.reason === 'bad-bundle-name') {
+        actions.push({ profile, action: 'remove_bundle', bundle, command: removed.command, removed: removed.removed, reason: removed.reason })
+        continue
+      }
+      const forced = await forceRemoveOfficialOverlay({
+        dshHome: opts.dshHome,
+        profile,
+        bundle,
+        host: item.detail.host || report.shipped.version,
+        packages: item.detail.packages,
+        now: opts.now,
+      })
+      actions.push({
+        profile,
+        action: 'force_remove_bundle',
+        bundle,
+        command: removed.command,
+        removed: forced.removed,
+        reason: removed.reason,
+        moved: forced.moved,
+        aside: forced.aside,
+      })
     }
+  }
+  if (workspaceFix.changed && workspace) {
+    await writeProfile(workspace.abs, `${JSON.stringify(workspaceFix.document, null, 2)}\n`)
+    actions.push({
+      action: 'isolate_workspace',
+      path: 'storages/workspace.json',
+      missing: workspaceFix.missing,
+      kept: workspaceFix.kept,
+    })
   }
   if (typeof opts.align === 'function') {
     await opts.align({ dshHome: opts.dshHome, dataDir: opts.dataDir, dek: opts.dek, env, shipped: report.shipped })
@@ -1029,6 +1101,19 @@ export async function repairStartup(opts) {
     findings: after.findings,
     errors: after.errors,
     hooks: hookStatus(restoreConfig, opts.align),
+  }
+}
+
+async function readWorkspaceDocument(dshHome) {
+  const abs = join(dshHome, 'storages', 'workspace.json')
+  try {
+    const buf = await readFile(abs)
+    const st = await stat(abs)
+    const doc = JSON.parse(buf.toString('utf8').replace(/^\uFEFF/, ''))
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null
+    return { abs, st, doc }
+  } catch {
+    return null
   }
 }
 
@@ -1105,7 +1190,7 @@ export async function rescueDisable(opts) {
       rows.push({ id, disabled: true })
     }
     const next = applyDisabledFlags(text, rows)
-    await writeFile(patchPath, next.endsWith('\n') ? next : `${next}\n`)
+    await writeProfile(patchPath, next.endsWith('\n') ? next : `${next}\n`)
     actions.push({ profile, action: 'disable', ids: rows.map((row) => row.id) })
   }
   const after = await rescueScan(opts.dshHome, opts)
@@ -1140,10 +1225,12 @@ export async function undoStartupRepair(opts) {
   pending.undone = true
   pending.undoneAt = new Date().toISOString()
   await writeJournal(opts.dataDir, journal)
+  const skipped = (restored.hardLinks || []).filter((item) => item.skipped)
   return {
-    ok: true,
+    ok: skipped.length === 0,
     snapshotId: pending.snapshotId,
     files: restored.files,
+    hardLinks: restored.hardLinks || [],
     zh: '已用修复前的加密快照把 profile 写回去。快照里的启动日志和被移除 bundle 带进来的官方包会一起写回。删掉的 *_tmp_* 半解压目录不会放回来。',
     en: 'Wrote the profile back from the encrypted pre-repair snapshot, including startup logs and official packages that were part of that snapshot. Removed *_tmp_* directories are not put back.',
   }

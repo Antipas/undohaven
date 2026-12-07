@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { hasBlob, putBlob, readBlob, readByoRecord, writeByoRecord } from './byo.js'
 import { HouhuiError } from './errors.js'
+import { releaseHardLink } from './safe-write.js'
 
 const CHUNK_ID = /^[0-9a-f]{64}$/
 
@@ -39,6 +40,13 @@ export function snapshotPath(dataDir, id) {
 }
 
 export async function atomicWrite(file, data, mode = 0o600) {
+  const gate = await releaseHardLink(file)
+  if (!gate.ok) {
+    const error = new Error(gate.warning)
+    error.code = 'hard_link'
+    error.nlink = gate.nlink
+    throw error
+  }
   await mkdir(dirname(file), { recursive: true, mode: 0o700 })
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
   await writeFile(tmp, data, { mode })
