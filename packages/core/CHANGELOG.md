@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.19
 
 `guard preflight` blocks an official plugin whose `dsh.bundle.platforms` omit this host. `repairStartup` force-removes a profile overlay of `@deepseek-ai/*` when `dsh plugin remove` is missing or returns `not-removable`, and it drops a `global.workspaceIds` entry that is not in `tables.workspaces`. `repairBrokenSessions` splits a single-frame `session.v4.jsonl.zstd` so the first frame is only the header line, and it does not drop a session id that failed to parse.
 

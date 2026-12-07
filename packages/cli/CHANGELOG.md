@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.18
 
 `undohaven guard preflight` blocks an official plugin that declares other platforms. `undohaven doctor repair` force-removes host packages a plugin replaced when uninstall is refused, strips a UTF-8 BOM from the profile `package.json`, and drops one stale workspace id without hiding the others. `undohaven guard repair` re-frames a single-frame v4 zstd session and leaves a session id in `workspace.json` when that session does not parse.
 
