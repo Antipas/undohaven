@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { writeReplacing } from './safe-write.js'
+import { HouhuiError } from './errors.js'
 import { join } from 'node:path'
 import { REMOVED_WORKING_DIRECTORY_TOOL, stripWorkingDirectoryToolPackage, stripWorkingDirectoryToolYaml } from './compat.js'
 import { parseYaml } from './yaml.js'
@@ -8,6 +10,17 @@ const STATE_NAME = 'plugins.json'
 
 function statePath(dataDir) {
   return join(dataDir, STATE_NAME)
+}
+
+async function writeProfileFile(path, data) {
+  const placed = await writeReplacing(path, data)
+  if (!placed.ok) {
+    throw new HouhuiError(
+      'hard_link',
+      `没有写入，这个路径是硬链接（nlink ${placed.nlink}）。没有顺着链接改到别的文件。`,
+      placed.warning || 'Skipped a hard link.',
+    )
+  }
 }
 
 async function readJson(file) {
@@ -144,12 +157,12 @@ export async function restoreOnePlugin(dshHome, state, pluginName) {
     const pkg = await readJson(pkgPath) || { private: true }
     pkg.dependencies = { ...(pkg.dependencies || {}), [pluginName]: body.dependencies[pluginName] }
     stripWorkingDirectoryToolPackage(pkg)
-    await writeFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
+    await writeProfileFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
     const row = (body.rows || []).find((item) => item.id === pluginName || item.name === pluginName)
     if (row) {
       const patchPath = join(dir, 'cordis.patch.yml')
       const patch = stripWorkingDirectoryToolYaml(applyDisabledFlags(await readText(patchPath), [row])).text
-      await writeFile(patchPath, patch.endsWith('\n') ? patch : `${patch}\n`)
+      await writeProfileFile(patchPath, patch.endsWith('\n') ? patch : `${patch}\n`)
     }
     changed.push({ profile, spec: body.dependencies[pluginName] })
   }
@@ -173,11 +186,11 @@ export async function restorePluginState(dshHome, state) {
       const bundles = new Set([...(pkg.dsh.profile.bundles || []), ...profile.bundles])
       pkg.dsh.profile.bundles = [...bundles]
     }
-    await writeFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
+    await writeProfileFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
     const patchPath = join(dir, 'cordis.patch.yml')
     const rows = (profile.rows || []).filter((row) => row.id !== REMOVED_WORKING_DIRECTORY_TOOL.id && row.name !== REMOVED_WORKING_DIRECTORY_TOOL.packageName)
     const patch = stripWorkingDirectoryToolYaml(applyDisabledFlags(await readText(patchPath), rows)).text
-    await writeFile(patchPath, patch.endsWith('\n') ? patch : `${patch}\n`)
+    await writeProfileFile(patchPath, patch.endsWith('\n') ? patch : `${patch}\n`)
     changed.push(name)
   }
   return changed

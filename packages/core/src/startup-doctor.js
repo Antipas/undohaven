@@ -1,4 +1,4 @@
-import { lstat, readdir, readFile, rm, stat, writeFile, open } from 'node:fs/promises'
+import { lstat, readdir, readFile, rm, stat, open } from 'node:fs/promises'
 import { basename, join, sep } from 'node:path'
 import { HouhuiError } from './errors.js'
 import { createFileSnapshot, restoreFileSnapshot } from './filesnap.js'
@@ -6,6 +6,7 @@ import { assertDshStopped } from './lock.js'
 import { applyDisabledFlags } from './plugins.js'
 import { isAlwaysSecret } from './scan.js'
 import { atomicWrite } from './store.js'
+import { writeReplacing } from './safe-write.js'
 import { parseYaml } from './yaml.js'
 import { runProcess } from './proc.js'
 import { inspectProfileCompat, inspectStartupLogs, rescueScan, shadowSnapshotFiles, runOfficialRemove } from './doctor-compat.js'
@@ -787,6 +788,17 @@ async function removeTmp(dshHome, rel) {
   return true
 }
 
+async function writeProfile(path, data) {
+  const placed = await writeReplacing(path, data)
+  if (!placed.ok) {
+    throw new HouhuiError(
+      'hard_link',
+      `没有写入，这个路径是硬链接（nlink ${placed.nlink}）。没有顺着链接改到别的文件。`,
+      placed.warning || 'Skipped a hard link.',
+    )
+  }
+}
+
 function safeProfilePath(dshHome, rel) {
   if (typeof rel !== 'string' || rel.split('/').some((part) => part === '..' || part === '')) {
     throw new HouhuiError('bad_path', '路径不安全', `Refusing path ${rel}`)
@@ -802,7 +814,7 @@ async function writePackage(pkgPath, buf, pins) {
     pkg = JSON.parse(stripped.toString('utf8'))
   } catch {
     if (hadBom) {
-      await writeFile(pkgPath, stripped)
+      await writeProfile(pkgPath, stripped)
       return { wrote: 'strip_bom', pinsChanged: false }
     }
     return { wrote: null, pinsChanged: false }
@@ -810,7 +822,7 @@ async function writePackage(pkgPath, buf, pins) {
   const names = Object.keys(pins)
   if (!names.length) {
     if (!hadBom) return { wrote: null, pinsChanged: false }
-    await writeFile(pkgPath, stripped)
+    await writeProfile(pkgPath, stripped)
     return { wrote: 'strip_bom', pinsChanged: false }
   }
   pkg.dependencies = { ...(pkg.dependencies || {}) }
@@ -822,7 +834,7 @@ async function writePackage(pkgPath, buf, pins) {
     }
   }
   if (!pinsChanged && !hadBom) return { wrote: null, pinsChanged: false }
-  await writeFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
+  await writeProfile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
   return { wrote: pinsChanged ? 'pin_bundles' : 'strip_bom', pinsChanged }
 }
 
@@ -899,7 +911,7 @@ export async function repairStartup(opts) {
     const patchBak = mine.find((item) => item.code === 'empty_template' && item.detail.file === 'cordis.patch.yml' && item.detail.bak)
     if (packageBak) {
       const bakPath = safeProfilePath(opts.dshHome, `profiles/${profile}/${packageBak.detail.bak}`)
-      await writeFile(pkgPath, stripUtf8Bom(await readFile(bakPath)))
+      await writeProfile(pkgPath, stripUtf8Bom(await readFile(bakPath)))
       actions.push({ profile, action: 'restore_package', bak: packageBak.detail.bak })
     }
     if (patchBak) {
@@ -917,12 +929,12 @@ export async function repairStartup(opts) {
       } else {
         const bakPath = safeProfilePath(opts.dshHome, `profiles/${profile}/${patchBak.detail.bak}`)
         const restored = disableThirdPartyRows(stripUtf8Bom(await readFile(bakPath)).toString('utf8'))
-        await writeFile(patchPath, restored.text)
+        await writeProfile(patchPath, restored.text)
         actions.push({ profile, action: 'restore_patch', via: 'builtin', disabled: restored.disabled })
       }
     } else if (mine.some((item) => item.code === 'utf8_bom' && item.detail.file === 'cordis.patch.yml')) {
       const current = await readFile(patchPath)
-      await writeFile(patchPath, stripUtf8Bom(current))
+      await writeProfile(patchPath, stripUtf8Bom(current))
       actions.push({ profile, action: 'strip_patch_bom' })
     }
     const pins = {}
@@ -1075,7 +1087,7 @@ export async function rescueDisable(opts) {
       rows.push({ id, disabled: true })
     }
     const next = applyDisabledFlags(text, rows)
-    await writeFile(patchPath, next.endsWith('\n') ? next : `${next}\n`)
+    await writeProfile(patchPath, next.endsWith('\n') ? next : `${next}\n`)
     actions.push({ profile, action: 'disable', ids: rows.map((row) => row.id) })
   }
   const after = await rescueScan(opts.dshHome, opts)
@@ -1110,10 +1122,12 @@ export async function undoStartupRepair(opts) {
   pending.undone = true
   pending.undoneAt = new Date().toISOString()
   await writeJournal(opts.dataDir, journal)
+  const skipped = (restored.hardLinks || []).filter((item) => item.skipped)
   return {
-    ok: true,
+    ok: skipped.length === 0,
     snapshotId: pending.snapshotId,
     files: restored.files,
+    hardLinks: restored.hardLinks || [],
     zh: '已用修复前的加密快照把 profile 写回去。快照里的启动日志和被移除 bundle 带进来的官方包会一起写回。删掉的 *_tmp_* 半解压目录不会放回来。',
     en: 'Wrote the profile back from the encrypted pre-repair snapshot, including startup logs and official packages that were part of that snapshot. Removed *_tmp_* directories are not put back.',
   }

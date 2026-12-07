@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -226,6 +226,43 @@ test('repair snapshots the session before rewriting it, and undo puts the bytes 
     }),
     /pro_required|专业版/,
   )
+  const outside = join(root, 'outside-session')
+  await link(file, outside)
+  const linked = await repairSession({
+    tier: 'pro',
+    dataDir: data,
+    dshHome: dsh,
+    dek,
+    sessionId: 'sess-repair',
+    errors: [SURROGATE, SURROGATE.replace('aaa', 'ccc')],
+    skipLockCheck: true,
+  })
+  assert.equal(linked.action, 'lone-surrogate')
+  assert.deepEqual(await readFile(outside), original)
+  assert.notDeepEqual(await readFile(file), original)
+  const sessionDir = join(file, '..')
+  await writeFile(file, original)
+  const blocked = join(root, 'blocked-session')
+  await link(file, blocked)
+  await chmod(sessionDir, 0o555)
+  try {
+    await assert.rejects(
+      () => repairSession({
+        tier: 'pro',
+        dataDir: data,
+        dshHome: dsh,
+        dek,
+        sessionId: 'sess-repair',
+        errors: [SURROGATE, SURROGATE.replace('aaa', 'ddd')],
+        skipLockCheck: true,
+      }),
+      /hard_link|硬链接/,
+    )
+    assert.deepEqual(await readFile(file), original)
+    assert.deepEqual(await readFile(blocked), original)
+  } finally {
+    await chmod(sessionDir, 0o755)
+  }
   await rm(root, { recursive: true, force: true })
 })
 
@@ -282,6 +319,39 @@ test('a wiped profile prompts, restores host rows, and leaves third-party plugin
   assert.match(live, /token: keep-me/)
   const cleared = JSON.parse(await readFile(join(data, 'prompts.json'), 'utf8'))
   assert.equal(cleared.profileWipe, undefined)
+  const patch = join(profile, 'cordis.patch.yml')
+  await writeFile(patch, '[]\n')
+  const outsidePatch = join(root, 'outside-patch')
+  await link(patch, outsidePatch)
+  await restoreProfileConfig({
+    tier: 'pro',
+    dataDir: data,
+    dshHome: dsh,
+    dek,
+    profile: 'desktop',
+  })
+  assert.match(await readFile(patch, 'utf8'), /preference: zh-CN/)
+  assert.equal(await readFile(outsidePatch, 'utf8'), '[]\n')
+  await writeFile(patch, '[]\n')
+  const blockedPatch = join(root, 'blocked-patch')
+  await link(patch, blockedPatch)
+  await chmod(profile, 0o555)
+  try {
+    await assert.rejects(
+      () => restoreProfileConfig({
+        tier: 'pro',
+        dataDir: data,
+        dshHome: dsh,
+        dek,
+        profile: 'desktop',
+      }),
+      /hard_link|硬链接/,
+    )
+    assert.equal(await readFile(patch, 'utf8'), '[]\n')
+    assert.equal(await readFile(blockedPatch, 'utf8'), '[]\n')
+  } finally {
+    await chmod(profile, 0o755)
+  }
   await rm(root, { recursive: true, force: true })
 })
 

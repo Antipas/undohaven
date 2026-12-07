@@ -23,6 +23,7 @@ import { loadConfig, loadDek, loadState, saveState } from './keys.js'
 import { assertDshStopped } from './lock.js'
 import { runProcess } from './proc.js'
 import { safeJoin } from './paths.js'
+import { releaseHardLink } from './safe-write.js'
 import { scanRoot } from './scan.js'
 import { repairJsonl, repairZstd } from './session.js'
 import { snapshotSqlite } from './sqlite.js'
@@ -486,9 +487,13 @@ async function writeEntry(dataDir, entry, dek, roots) {
     throw new HouhuiError('checksum_mismatch', `文件校验失败：${entry.rel}`, `Checksum mismatch for ${entry.rel}`)
   }
   const root = entry.root === 'agents' ? roots.agents : roots.dsh
-  if (!root) return
+  if (!root) return { written: false }
   const abs = safeJoin(root, entry.rel)
   await mkdir(dirname(abs), { recursive: true })
+  const gate = await releaseHardLink(abs)
+  if (!gate.ok) {
+    return { written: false, skipped: true, rel: entry.rel, nlink: gate.nlink, warning: gate.warning }
+  }
   const tmp = `${abs}.${process.pid}.${randomBytes(3).toString('hex')}.tmp`
   const { writeFile, rename, chmod } = await import('node:fs/promises')
   await writeFile(tmp, bytes)
@@ -508,6 +513,7 @@ async function writeEntry(dataDir, entry, dek, roots) {
     await rm(`${abs}-wal`, { force: true })
     await rm(`${abs}-shm`, { force: true })
   }
+  return { written: true, released: gate.released === true, nlink: gate.nlink, rel: entry.rel }
 }
 
 async function deleteExtras(roots, manifestEntries, scope) {
@@ -571,8 +577,15 @@ export async function restoreSnapshot(opts) {
   if (scope !== 'session' && !opts.keepExtras) {
     await deleteExtras({ dsh: opts.dshHome, agents: opts.agentsHome }, manifest.entries, scope)
   }
+  const hardLinks = []
+  let written = 0
   for (const entry of selected) {
-    await writeEntry(opts.dataDir, entry, dek, { dsh: opts.dshHome, agents: opts.agentsHome })
+    const placed = await writeEntry(opts.dataDir, entry, dek, { dsh: opts.dshHome, agents: opts.agentsHome })
+    if (placed?.skipped) hardLinks.push(placed)
+    else if (placed?.written) {
+      written += 1
+      if (placed.released) hardLinks.push({ rel: placed.rel, nlink: placed.nlink, released: true })
+    }
   }
   let listed = []
   if (scope === 'session') {
@@ -585,7 +598,7 @@ export async function restoreSnapshot(opts) {
   }
   let compat = []
   if (scope === 'all' || scope === 'config') {
-    compat = await stripRemovedWorkingDirectoryTool(opts.dshHome)
+    compat = await stripRemovedWorkingDirectoryTool(opts.dshHome, hardLinks)
   }
   let remap = null
   if (!opts.skipRemap && (scope === 'all' || scope === 'sessions' || scope === 'session')) {
@@ -594,13 +607,14 @@ export async function restoreSnapshot(opts) {
   }
   return {
     id: manifest.id,
-    files: selected.length,
+    files: written,
     scope,
     session: opts.session || null,
     listed,
     safetyId: safety?.id ?? null,
     safetyCloudError: safety?.cloudError ?? null,
     compat,
+    hardLinks,
     remap,
   }
 }

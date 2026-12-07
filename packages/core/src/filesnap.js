@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm } from 'node:fs/promises'
+import { writeReplacing } from './safe-write.js'
 import { dirname } from 'node:path'
 import { hostname } from 'node:os'
 import { CdcStream, chunkBuffer } from './cdc.js'
@@ -10,7 +11,7 @@ import { HouhuiError } from './errors.js'
 import { safeJoin } from './paths.js'
 import { putLocalChunk, readLocalChunk, readSnapshotRecord, writeSnapshotRecord, listSnapshotRecords } from './store.js'
 
-const TOOL_VERSION = '0.1.15'
+const TOOL_VERSION = '0.1.18'
 
 async function piecesOf(abs) {
   const cdc = new CdcStream()
@@ -147,6 +148,7 @@ export async function restoreFileSnapshot(opts) {
   const { manifest } = await readFileManifest(opts.dataDir, opts.dek, opts.id)
   const wanted = opts.paths ? new Set(opts.paths) : null
   const written = []
+  const hardLinks = []
   const encKey = chunkEncKey(opts.dek)
   for (const entry of manifest.entries) {
     const key = `${entry.root}:${entry.rel}`
@@ -167,10 +169,15 @@ export async function restoreFileSnapshot(opts) {
     if (sha256(bytes) !== entry.sha256) throw new HouhuiError('checksum_mismatch', '文件校验失败', `Checksum mismatch for ${entry.rel}`)
     const abs = safeJoin(destRoot, entry.rel)
     await mkdir(dirname(abs), { recursive: true })
-    await writeFile(abs, bytes, { mode: entry.mode & 0o777 })
+    const placed = await writeReplacing(abs, bytes, entry.mode & 0o777)
+    if (!placed.ok) {
+      hardLinks.push({ rel: entry.rel, root: entry.root, nlink: placed.nlink, skipped: true, warning: placed.warning })
+      continue
+    }
+    if (placed.released) hardLinks.push({ rel: entry.rel, root: entry.root, nlink: placed.nlink, released: true })
     written.push(key)
   }
-  return { id: opts.id, files: written }
+  return { id: opts.id, files: written, hardLinks }
 }
 
 export async function listFileSnapshots(dataDir) {

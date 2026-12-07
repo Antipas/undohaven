@@ -128,14 +128,25 @@ export {
   declaredFromManifest,
   listPluginHistory,
   notePluginPoints,
+  foreignEventHits,
+  foreignTypeOwners,
   preflightPlugin,
   rollbackGuard,
   scanGuard,
   sessionBreakHits,
 } from './guard.js'
+export { FRAMEWORK_EVENT_TYPES, isFrameworkEventType } from './event-types.js'
+export { releaseHardLink, writeReplacing } from './safe-write.js'
+export {
+  fateOfEvents,
+  listInFlightTurns,
+  prepareGuardUpdate,
+  resumeAfterGuardUpdate,
+} from './guard-update.js'
 export {
   examEvents,
   inspectSessionHome,
+  loadSessionDocument,
   locateOfficialSessionRestore,
   pluginCause,
   repairBrokenSessions,
