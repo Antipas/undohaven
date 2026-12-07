@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+`undohaven guard preflight` blocks an official plugin that declares other platforms. `undohaven doctor repair` force-removes host packages a plugin replaced when uninstall is refused, strips a UTF-8 BOM from the profile `package.json`, and drops one stale workspace id without hiding the others. `undohaven guard repair` re-frames a single-frame v4 zstd session and leaves a session id in `workspace.json` when that session does not parse.
+
 ## 0.1.17
 
 `undohaven doctor` reports a read-only startup checkup, including shadowed official packages and a 0.2.3-alpha.3 hint. `undohaven doctor repair` and `undohaven doctor undo` are the Pro repair. `undohaven rescue` scans from outside the host; `rescue disable` and `rescue undo` are the Pro row disable. `undohaven drop` and `undohaven take`.
