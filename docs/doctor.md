@@ -52,7 +52,7 @@ Unexpected token '﻿', "﻿{
   "name"... is not valid JSON
 ```
 
-The first three bytes were a UTF-8 BOM (`EF BB BF`). `JSON.parse` was called on the raw text. The checkup reports that BOM on `package.json` and on `cordis.patch.yml`. Pro repair removes those three bytes. A UTF-16 BOM is reported and left alone.
+The first three bytes were a UTF-8 BOM (`EF BB BF`). `JSON.parse` was called on the raw text. The same crash is reported again in [harness discussion 14851](https://github.com/deepseek-ai/deepseek-harness/discussions/14851): Windows PowerShell 5.1 `-Encoding UTF8` writes that BOM, and the desktop shows `Unexpected token '\uFEFF'`. The checkup reports that BOM on `package.json` and on `cordis.patch.yml`. Pro repair removes those three bytes and leaves the rest of the file as it was. A UTF-16 BOM is reported and left alone.
 
 The same checkup reports an empty template standing in for the real config, and a sibling `.bak-*` file. The official "disable plugins / backup profile / restart" button renames `cordis.patch.yml` to `cordis.patch.yml.bak-<ms>` and the next launch writes `[]`. See [harness discussion 14400](https://github.com/deepseek-ai/deepseek-harness/discussions/14400). Pro repair copies the newest backup back. Host rows come back. Third-party plugin rows stay disabled until you turn each one on. A `.bak-*` next to a file that still parses is listed and not deleted.
 
@@ -112,7 +112,15 @@ The free checkup lists each `@deepseek-ai/dsh-*` package in the profile whose ve
 dsh plugin --profile desktop remove @deepseek-ai/dsh-cua-bundle
 ```
 
-Doctor does not delete `node_modules` itself. If that `dsh` command is not on disk, the checkup stays as it was and undo is still available for anything else the repair wrote. After a removal, doctor checks the profile again. `undohaven doctor undo` writes the snapshot back, including the startup log and the official packages that were in it.
+If `dsh plugin remove` is missing, or the marketplace answers `not-removable` ("the desktop manages this plugin"), repair does not stop there. See [harness discussion 14924](https://github.com/deepseek-ai/deepseek-harness/discussions/14924). It drops that dependency from `package.json` and moves profile copies of `@deepseek-ai/*` that are not the host version into `profiles/<profile>/.undohaven-aside/`. Packages that already match the host stay. Session files stay. The host's own copies then load again, which is what brings workspaces and history back. `undohaven doctor undo` writes the snapshot back, including the startup log and the official packages that were in it.
+
+## One stale workspace id hides every workspace
+
+Report: [harness discussion 14873](https://github.com/deepseek-ai/deepseek-harness/discussions/14873)
+
+`storages/workspace.json` can list an id in `global.workspaceIds` that is not in `tables.workspaces`. Startup then reports `registry order references missing workspace` and the UI hides every workspace, including the ones that are still valid. `workspaceController is unavailable` can show up at the same time.
+
+The checkup names the unmatched id. Pro `undohaven doctor repair` snapshots the file, removes only that id from `global.workspaceIds`, and leaves every workspace row and its `sessionIds` in place. `undohaven doctor undo` writes the file back.
 
 ## Already-installed plugins and 0.2.3-alpha.3
 
@@ -130,6 +138,6 @@ Doctor prints a hint when an installed plugin's `peerDependencies` or `engines.d
 
 ## What undo puts back
 
-Repair stores an encrypted copy of the profile directory, except `node_modules`, `.ignored`, and secret files (`.env`, credentials, and private keys). It also stores recent startup logs, and the package directories of official packages a shadow repair may remove. Undo writes those files back. Directories that repair deleted under `node_modules/.ignored` stay deleted.
+Repair stores an encrypted copy of the profile directory, except `node_modules`, `.ignored`, and secret files (`.env`, credentials, and private keys). It also stores recent startup logs, the package directories of official packages a shadow repair may remove, and `storages/workspace.json` when a stale workspace id is removed. Undo writes those files back. Directories that repair deleted under `node_modules/.ignored` stay deleted. Copies moved under `.undohaven-aside/` stay there; undo puts the original files back beside them.
 
 dsh-checkpoint saves a local Git snapshot of the workspace before a turn. That copy is not encrypted, it stays on this machine, and it does not move with you to another computer. The doctor snapshot is an encrypted copy of the profile so the repair itself can be undone.

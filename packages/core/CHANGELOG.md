@@ -4,6 +4,10 @@
 
 Pro cross-machine restore can remap session paths. `planPathRemap` / `applyPathRemap` run after a restore when a stored `header.cwd` or workspace path is not a directory on this machine. The user confirms with a mapping. Only the first log frame is rewritten, `storages/workspace.json` is updated, and the session directory follows the host `projectKey`. A pre-remap snapshot is written first. The host session load has to accept the file, or that snapshot is restored. `PLANS.pro.pathRemap` is true. `PLANS.free.pathRemap` is false.
 
+## 0.1.19
+
+`guard preflight` blocks an official plugin whose `dsh.bundle.platforms` omit this host. `repairStartup` force-removes a profile overlay of `@deepseek-ai/*` when `dsh plugin remove` is missing or returns `not-removable`, and it drops a `global.workspaceIds` entry that is not in `tables.workspaces`. `repairBrokenSessions` splits a single-frame `session.v4.jsonl.zstd` so the first frame is only the header line, and it does not drop a session id that failed to parse.
+
 ## 0.1.18
 
 `startupCheckup`, `repairStartup`, and `undoStartupRepair` add the external startup checkup behind `undohaven doctor`. The checkup also reports official `@deepseek-ai/dsh-*` packages that shadow the host, names the bundle that installed them, and keeps a static 0.2.3-alpha.3 hint. `rescueScan` and `rescueDisable` name required plugins from the startup log and disable the suspect row without starting the host. Encrypted temporary drops: `dropFile` / `takeDrop`, fragment key, and `inspectPublicUpload`.

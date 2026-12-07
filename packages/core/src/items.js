@@ -70,3 +70,72 @@ export async function mergeSessionListing(dshHome, saved, sessionId) {
   if (listed.length) await atomicWrite(path, `${JSON.stringify(live)}\n`)
   return listed
 }
+
+function canonicalWorkspacePath(value) {
+  if (typeof value !== 'string' || !value.trim()) return null
+  let text = value.replace(/\\/g, '/').replace(/\/+$/, '')
+  if (process.platform === 'win32') text = text.toLowerCase()
+  return text
+}
+
+function ownWorkspace(table, id) {
+  if (!table || typeof table !== 'object' || Array.isArray(table)) return null
+  if (!Object.prototype.hasOwnProperty.call(table, id)) return null
+  const record = table[id]
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return null
+  return record
+}
+
+/** Ids in global.workspaceIds that have no tables.workspaces row. */
+export function missingWorkspaceIds(document) {
+  const order = document?.global?.workspaceIds
+  const table = document?.tables?.workspaces
+  if (!Array.isArray(order) || !table || typeof table !== 'object' || Array.isArray(table)) return []
+  return order.filter((id) => !ownWorkspace(table, id))
+}
+
+/**
+ * Drop registry-order ids that do not exist in tables.workspaces.
+ * Table rows and sessionIds are left as they are.
+ */
+export function isolateMissingWorkspaceIds(document) {
+  const missing = missingWorkspaceIds(document)
+  if (!missing.length) return { changed: false, missing, kept: document?.global?.workspaceIds || [], document }
+  const workspaceIds = document.global.workspaceIds.filter((id) => ownWorkspace(document.tables.workspaces, id))
+  return {
+    changed: true,
+    missing,
+    kept: workspaceIds,
+    document: {
+      ...document,
+      global: { ...document.global, workspaceIds },
+    },
+  }
+}
+
+/**
+ * Keep a session id in the workspace list. Never removes an id.
+ * When the id is missing and cwd matches a workspace path, appends it there.
+ */
+export function retainSessionId(document, sessionId, opts = {}) {
+  const table = document?.tables?.workspaces
+  if (!table || typeof table !== 'object' || Array.isArray(table) || typeof sessionId !== 'string' || !sessionId) {
+    return { changed: false, kept: false }
+  }
+  for (const space of Object.values(table)) {
+    if (!space || typeof space !== 'object') continue
+    if (Array.isArray(space.sessionIds) && space.sessionIds.includes(sessionId)) return { changed: false, kept: true }
+    if (Array.isArray(space.archivedSessionIds) && space.archivedSessionIds.includes(sessionId)) return { changed: false, kept: true }
+  }
+  const wanted = canonicalWorkspacePath(opts.cwd)
+  let home = null
+  if (wanted) {
+    home = Object.keys(table).find((id) => canonicalWorkspacePath(ownWorkspace(table, id)?.path) === wanted) || null
+  }
+  const space = home ? ownWorkspace(table, home) : null
+  if (!space) return { changed: false, kept: false }
+  const ids = Array.isArray(space.sessionIds) ? space.sessionIds.slice() : []
+  ids.push(sessionId)
+  space.sessionIds = ids
+  return { changed: true, kept: true, workspaceId: home }
+}

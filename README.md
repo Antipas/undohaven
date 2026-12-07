@@ -32,9 +32,9 @@ pi install npm:pi-undohaven
 
 Versions in this tree:
 
-- `packages/core` — `undohaven-core` 0.1.18
-- `packages/cli` — `undohaven` 0.1.17 (`npx undohaven` also works)
-- `packages/plugin` — `dsh-undohaven` 0.1.15
+- `packages/core` — `undohaven-core` 0.1.19
+- `packages/cli` — `undohaven` 0.1.18 (`npx undohaven` also works)
+- `packages/plugin` — `dsh-undohaven` 0.1.16
 - `packages/pi` — `pi-undohaven` 0.1.3
 - `packages/opencode` — `opencode-undohaven` 0.1.2
 - `packages/log-gate` — `dsh-log-gate` 0.1.7
