@@ -21,8 +21,8 @@ export const UPGRADE = {
     en: `Cloud storage is past 80%. Pro is 50 GB, or point chunks at your own bucket. ${PRICING_URL.cli}`,
   },
   device: {
-    zh: `第二台设备需要专业版。专业版包含 3 台设备，以及一键换电脑。${PRICING_URL.cliZh}`,
-    en: `A second device needs Pro. Pro includes 3 devices and one-click machine migration. ${PRICING_URL.cli}`,
+    zh: `第二台设备需要专业版。专业版包含 3 台设备、一键换电脑，以及换机恢复时把会话路径指到新目录。${PRICING_URL.cliZh}`,
+    en: `A second device needs Pro. Pro includes 3 devices, one-click machine migration, and path remapping when an encrypted backup is restored on another computer. ${PRICING_URL.cli}`,
   },
 }
 

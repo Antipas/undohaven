@@ -75,6 +75,19 @@ export {
 export { isWatchedStorage } from './items.js'
 export { captureStorageChanges, watchStorages } from './watch.js'
 export { PLANS, PRICES, PRICE_ENV, effectivePlan, versionLine, isCrossMajorDowngrade } from './plans.js'
+export {
+  applyPathRemap,
+  assessWorkingDirectory,
+  encodeSegment,
+  parseRemapSpec,
+  pathsEquivalent,
+  planPathRemap,
+  projectKey,
+  remapPath,
+  rewriteSessionBytes,
+  settlePathRemap,
+  worktreeLayout,
+} from './path-remap.js'
 export { padBlob, unpadBlob, loadStorageConfig, saveStorageConfig, redactStorage, s3Call, newDeviceLabel } from './byo.js'
 export { UPGRADE, readPrompts, writePrompts } from './prompts.js'
 export { ANONYMOUS_FUNNEL, anonymousMeta, funnelOptedIn, limitNudgeLine, reportAnonymousEvent, showLimitNudge, TRIAL_URL } from './funnel.js'

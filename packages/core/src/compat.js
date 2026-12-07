@@ -80,7 +80,9 @@ async function writeIfChanged(path, before, after, notes) {
 
 /**
  * Make a restored home load on dsh 0.2.2-rc.3 and later. Bytes of session
- * logs, header.cwd, and storages/workspace.json are not rewritten.
+ * logs, header.cwd, and storages/workspace.json are not rewritten here.
+ * Pro cross-machine restore may rewrite the first-frame header.cwd after
+ * the user confirms a path mapping (path-remap.js).
  */
 export async function stripRemovedWorkingDirectoryTool(dshHome, notes) {
   const changed = []
