@@ -4,6 +4,10 @@
 
 The settings tab lists `cordis.patch.yml` backups by time and differing key names, and points at poison-message quarantine. Backup contents are not shown. No version bump in this change.
 
+## 0.1.16
+
+Depends on undohaven-core 0.1.19.
+
 ## 0.1.15
 
 Source review against dsh 0.2.3-alpha.3. This package does not use tool executors or slot DOM selectors. A live alpha.3 run is still required for the settings tab. Re-exports `dropFile` and `takeDrop`. `POST /api/undohaven/guard/update` waits until no turn is open and records any turn still running before an update that restarts dsh. The next boot prompts to continue those turns, and the settings tab shows that prompt.

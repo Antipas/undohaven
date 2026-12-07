@@ -4,6 +4,8 @@
 
 Poison-message quarantine sits on the existing session snapshot, host `restoreReleasedV4Artifact`, and one-step rollback. Free diagnosis names the event and the class (missing role/id, content-less tool-addition, moderation rejection of a web tool result). Pro `quarantinePoisonSessions` writes only after confirmation. A tool-result replacement changes what the model sees; the original stays in the snapshot. Guard flags renamed config keys such as `modelSelectionSettings`, and a `cordis.patch.yml.bak-*` view returns timestamps and differing key names only. No version bump in this change.
 
+## 0.1.19
+
 `guard preflight` blocks an official plugin whose `dsh.bundle.platforms` omit this host. `repairStartup` force-removes a profile overlay of `@deepseek-ai/*` when `dsh plugin remove` is missing or returns `not-removable`, and it drops a `global.workspaceIds` entry that is not in `tables.workspaces`. `repairBrokenSessions` splits a single-frame `session.v4.jsonl.zstd` so the first frame is only the header line, and it does not drop a session id that failed to parse.
 
 ## 0.1.18
