@@ -1,6 +1,6 @@
 {
   "name": "dsh-undohaven",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "type": "module",
   "description": "dsh plugin that keeps rolling, daily, and pre-upgrade snapshots for UndoHaven.",
   "engines": {

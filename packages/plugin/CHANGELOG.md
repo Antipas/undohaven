@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.19
+
+`GET /api/undohaven/token` accepts a same-origin browser GET that omits `Origin`. Chromium does not send `Origin` on that request, so the settings page received 403 and could not load status or snapshots. The route still requires the loopback host. It allows a matching `Origin`, `Sec-Fetch-Site: same-origin`, or a `Referer` whose origin is that host. Any other `Sec-Fetch-Site`, a cross-origin `Referer`, or a request with none of those signals is rejected.
+
 ## 0.1.18
 
 Activation no longer reads `ctx.connection` before that service is injected, so a strict context does not throw and the loopback routes still mount. The settings page registers `settings.section` after `settings.plugins.tab` was removed. `engines.dsh` is `>=0.2.1-rc.5 <0.4.0`.
