@@ -1,4 +1,6 @@
-/* Third-party log gate settings tab. Not an official dsh panel. */
+/* Third-party log gate settings page. Not an official dsh panel.
+   dsh 0.2.2-rc.3 removed settings.plugins.tab. settings.section is the list slot
+   the settings shell still renders, through settings.section.view, with { close }. */
 (function (global) {
   var loader = global.__ModuleLoader__
   if (!loader || typeof loader.load !== 'function') return
@@ -31,9 +33,9 @@
         name: 'dsh-log-gate',
         inject: ['slots'],
         apply: function (ctx) {
-          ctx.slots.inject('settings.plugins.tab', function () {
+          ctx.slots.inject('settings.section', function () {
             return ctx.slots.register({
-              name: 'settings.plugins.tab',
+              name: 'settings.section',
               id: 'log-gate',
               order: 70,
               label: '日志闸门 / Log gate',

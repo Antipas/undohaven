@@ -212,13 +212,28 @@ function uploadSwitch(plugins) {
   return { enabled: true, source: 'default' }
 }
 
-function gateConfig(plugins) {
+const GATE_PACKAGE = 'dsh-log-gate'
+
+/** `dsh plugin add` records the bundle in the profile package, not only in cordis.patch.yml. */
+export function profileListsGate(text) {
+  let pkg
+  try {
+    pkg = JSON.parse(String(text || ''))
+  } catch {
+    return false
+  }
+  const bundles = pkg?.dsh?.profile?.bundles
+  return Array.isArray(bundles) && bundles.includes(GATE_PACKAGE)
+}
+
+function gateConfig(plugins, bundleInstalled = false) {
   const row = lastPlugin(plugins, 'log-gate')
-  if (!row || row.disabled) return { installed: false, mode: null, rules: [] }
+  if (row?.disabled) return { installed: false, mode: null, rules: [] }
+  if (!row && !bundleInstalled) return { installed: false, mode: null, rules: [] }
   return {
     installed: true,
-    mode: row.config.mode === 'listed' ? 'listed' : 'all',
-    rules: Array.isArray(row.config.rules) ? row.config.rules : [],
+    mode: row?.config?.mode === 'listed' ? 'listed' : 'all',
+    rules: Array.isArray(row?.config?.rules) ? row.config.rules : [],
   }
 }
 
@@ -234,15 +249,19 @@ export async function auditHome(opts = {}) {
     profileNames = []
   }
   const layers = []
+  let bundleInstalled = false
   for (const name of profileNames) {
-    const text = await readMaybe(join(profileRoot, name, 'cordis.patch.yml'))
+    const dir = join(profileRoot, name)
+    const text = await readMaybe(join(dir, 'cordis.patch.yml'))
     if (text != null) layers.push({ name: `profiles/${name}`, plugins: readPatchPlugins(text) })
+    const pkgText = await readMaybe(join(dir, 'package.json'))
+    if (pkgText != null && profileListsGate(pkgText)) bundleInstalled = true
   }
   const homeText = await readMaybe(join(dshHome, 'cordis.patch.yml'))
   if (homeText != null) layers.push({ name: 'home', plugins: readPatchPlugins(homeText) })
   const merged = layers.flatMap((layer) => layer.plugins)
   const upload = uploadSwitch(merged)
-  const gate = gateConfig(merged)
+  const gate = gateConfig(merged, bundleInstalled)
   const telemetry = telemetryReport(env, merged)
   const sessionsRoot = join(dshHome, 'sessions')
   const sessions = await inspectSessions(sessionsRoot)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.9
+
+Activation no longer reads `ctx.connection` before that service is injected. The settings page registers `settings.section`. `dsh-log-gate audit` treats a profile that lists `dsh-log-gate` in `dsh.profile.bundles` as enabled. `engines.dsh` is `>=0.2.1-rc.5 <0.4.0`.
+
 ## 0.1.8
 
 The patch reader skips MCP `env` and `headers` values, so a plaintext token in `cordis.patch.yml` is not copied into the audit object.

@@ -386,20 +386,61 @@ async function guardInstalled(runtime) {
   })
 }
 
+/**
+ * Cordis throws `cannot get property "connection" without inject` when a
+ * plugin reads a service it did not declare. Optional chaining does not
+ * catch that. `reflect.get(name, false)` is the non-throwing probe.
+ */
+export function peekConnection(ctx) {
+  if (!ctx || typeof ctx !== 'object') return undefined
+  try {
+    return ctx.connection
+  } catch {
+    /* undeclared service access throws before the property can be read */
+  }
+  try {
+    const reflect = ctx.reflect
+    if (reflect && typeof reflect.get === 'function') return reflect.get('connection', false)
+  } catch {
+    return undefined
+  }
+  return undefined
+}
+
+/** Mount loopback routes when connection is already available. A missing service leaves them unmounted. */
+export function bindConnection(ctx, use) {
+  let unmount = () => {}
+  const attach = (host) => {
+    const connection = peekConnection(host)
+    if (typeof connection?.fetch?.register !== 'function') return
+    const stop = use(connection, host)
+    if (typeof stop === 'function') unmount = stop
+  }
+  const ready = peekConnection(ctx)
+  if (typeof ready?.fetch?.register === 'function') attach(ctx)
+  else if (ctx && typeof ctx.inject === 'function') {
+    try {
+      ctx.inject(['connection'], (scoped) => attach(scoped || ctx))
+    } catch {
+      /* routes stay optional on profiles that have no connection service */
+    }
+  }
+  return () => {
+    const stop = unmount
+    unmount = () => {}
+    stop()
+  }
+}
+
 export function apply(ctx, config) {
   const runtime = createRuntime(ctx, config)
   const booting = runtime.boot().catch(() => {}).then(() => guardInstalled(runtime).catch((error) => {
     runtime.lastError = error.message
   }))
   runtime.startTimer()
-  let unmount = () => {}
-  const attach = (host) => {
-    if (typeof host?.connection?.fetch?.register === 'function') unmount = mount(host.connection, runtime) || (() => {})
-  }
-  if (typeof ctx.connection?.fetch?.register === 'function') attach(ctx)
-  else if (typeof ctx.inject === 'function') ctx.inject(['connection'], (scoped) => attach(scoped))
+  const release = bindConnection(ctx, (connection) => mount(connection, runtime))
   return async () => {
-    unmount()
+    release()
     await booting
     await runtime.shutdown()
   }

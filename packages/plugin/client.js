@@ -1,4 +1,6 @@
-/* UndoHaven settings tab. Classic script: registers a lazy factory with the dsh client loader. */
+/* UndoHaven settings page. Classic script: registers a lazy factory with the dsh client loader.
+   dsh 0.2.2-rc.3 removed settings.plugins.tab. settings.section is the list slot
+   the settings shell still renders, through settings.section.view, with { close }. */
 (function (global) {
   var loader = global.__ModuleLoader__
   if (!loader || typeof loader.load !== 'function') return
@@ -181,9 +183,9 @@
         name: 'dsh-undohaven',
         inject: ['slots'],
         apply: function (ctx) {
-          ctx.slots.inject('settings.plugins.tab', function () {
+          ctx.slots.inject('settings.section', function () {
             return ctx.slots.register({
-              name: 'settings.plugins.tab',
+              name: 'settings.section',
               id: 'undohaven',
               order: 80,
               label: 'UndoHaven / 后悔药',

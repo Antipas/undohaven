@@ -27,9 +27,9 @@ UndoHaven is an unofficial third party, compatible with dsh, and not affiliated 
 - **Network.** Settings calls are same-origin paths under `/api/undohaven/`. The trust scan does not list those as outbound network. The only external host literal is `https://undohaven.com/pricing?utm_source=plugin`, a link in the settings tab. The server side, through `undohaven-core`, talks only to the API base you set, which the product uses as `https://undohaven.com`.
 - **Environment.** The plugin reads the process environment only to resolve `DSH_HOME`, the agents home, and `UNDOHAVEN_HOME` / `UNDOHAVEN_DATA`. It does not read credential environment variables.
 - **Files.** It reads and writes the dsh home that snapshots already cover (sessions, profile package files, skills) and the local UndoHaven data directory. The route token is `route-token` in that data directory, mode `0600`. A browser call must send it in `x-undohaven-token`, and the `Origin` must be the loopback dsh host.
-- **Settings injection.** It registers one settings tab through `settings.plugins.tab`. It does not inject a system prompt and it does not override a `@deepseek-ai` bundle. `cordis.patch.yml` only inserts the `undohaven` row.
+- **Settings injection.** It registers one settings page through `settings.section` (id `undohaven`). dsh 0.2.2-rc.3 removed `settings.plugins.tab`. The page is listed in Settings, and the Plugins page shows it on the `dsh-undohaven` row. It does not inject a system prompt and it does not override a `@deepseek-ai` bundle. `cordis.patch.yml` only inserts the `undohaven` row.
 
-`engines.dsh` is `>=0.2.1-rc.5 <0.3.0`. Checked against dsh 0.2.2-rc.5 and session-workspace-root. The plugin does not call the removed `working_directory` tool. Restore from the CLI drops a leftover `tool-working-directory` patch entry and leaves session bytes, including `workspace-root/change`, unchanged. The Host moves the workspace root.
+`engines.dsh` is `>=0.2.1-rc.5 <0.4.0`. Checked against dsh 0.2.2-rc.5 and session-workspace-root. The settings page follows the `settings.section` contract published in `@deepseek-ai/dsh-client-ui-settings` 0.2.3-alpha.4 and 0.3.0-rc.1. The plugin does not call the removed `working_directory` tool. Restore from the CLI drops a leftover `tool-working-directory` patch entry and leaves session bytes, including `workspace-root/change`, unchanged. The Host moves the workspace root.
 
 ## 0.2.3-alpha.3 source review
 
@@ -40,8 +40,7 @@ This package was reviewed against that note. It was not executed on 0.2.3-alpha.
 Unchanged, because the source does not use those old surfaces:
 
 - No tool executor (`registerToolExecutor`, `ToolExecutor`, or `toolExecutors`). The host entry uses cordis `ctx.inject(['connection'])` for loopback routes, which is not the tool registry.
-- The settings tab is `ctx.slots.inject('settings.plugins.tab')` plus `ctx.slots.register`. It does not query slot DOM (`querySelector` / `[data-slot`) and it does not import `@deepseek-ai/dsh-client-ui-settings` as a stylesheet. The client inject in `package.json` is still `@deepseek-ai/dsh-client-ui-settings`.
-- The tab is `React.createElement` with `useState` and `useEffect`, and inline `style` objects. There is no stylesheet whose selectors walk the old slot tree.
-- `engines.dsh` is `>=0.2.1-rc.5 <0.3.0`, which is not an exact `0.2.2` pre-release pin.
-
-Still needs a live 0.2.3-alpha.3 run before calling the settings tab and a snapshot proven: that `settings.plugins.tab` still mounts after ui-slots became a plugin package, that style isolation does not drop the inline-styled tab, and that `connection.fetch.register` still attaches. Doctor will not rewrite this plugin to guess at that.
+- The settings page is `ctx.slots.inject('settings.section')` plus `ctx.slots.register`. `@deepseek-ai/dsh-client-ui-settings` 0.2.3-alpha.4 and 0.3.0-rc.1 declare that list slot; the shell renders it through `settings.section.view` and passes `{ close }`. The component does not read `close`. It does not query slot DOM (`querySelector` / `[data-slot`) and it does not import `@deepseek-ai/dsh-client-ui-settings` as a stylesheet. The client inject in `package.json` is still `@deepseek-ai/dsh-client-ui-settings`. This package does not register `plugins.bundle.config`, so the Plugins page keeps the page on the bundle row instead of replacing it.
+- The page is `React.createElement` with `useState` and `useEffect`, and inline `style` objects. There is no stylesheet whose selectors walk the old slot tree.
+- `engines.dsh` is `>=0.2.1-rc.5 <0.4.0`, which is not an exact `0.2.2` pre-release pin.
+- Loopback routes use `peekConnection`: a direct `ctx.connection` read throws `cannot get property "connection" without inject` when the service was not declared. The probe catches that, tries `ctx.reflect.get('connection', false)`, and otherwise `ctx.inject(['connection'])`. A profile with no connection service skips the routes.

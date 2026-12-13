@@ -11,7 +11,7 @@ const retired = /registerToolExecutor|ToolExecutor|toolExecutors|@deepseek-ai\/d
 test('dsh-undohaven does not use the pre-0.2.3 tool executor or slot DOM selectors', async () => {
   const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
   assert.equal(pinsBelow023(pkg.engines.dsh), false)
-  assert.equal(pkg.engines.dsh, '>=0.2.1-rc.5 <0.3.0')
+  assert.equal(pkg.engines.dsh, '>=0.2.1-rc.5 <0.4.0')
   const names = await readdir(root)
   const hits = []
   for (const name of names) {

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import vm from 'node:vm'
 import { establishKeys, listSnapshots } from 'undohaven-core'
-import { Config, createRuntime, mount } from '../index.js'
+import { Config, bindConnection, createRuntime, mount, peekConnection } from '../index.js'
 import { TOKEN_HEADER } from '../route-guard.js'
 
 const PASSPHRASE = 'correct horse battery'
@@ -169,13 +169,14 @@ test('client bundle registers a settings tab', async () => {
   const ctx = {
     slots: {
       inject(name, fn) {
-        assert.equal(name, 'settings.plugins.tab')
+        assert.equal(name, 'settings.section')
         fn()
       },
       register(meta, component) {
         registered.push(meta)
+        assert.equal(meta.name, 'settings.section')
         assert.equal(typeof component, 'function')
-        component()
+        component({ close() {} })
       },
     },
   }
@@ -185,6 +186,77 @@ test('client bundle registers a settings tab', async () => {
   assert.match(code, /Restore only scheduled tasks/)
   assert.match(code, /Restore this session/)
   assert.match(code, /undohaven guard undo/)
+  assert.equal(code.includes("name: 'settings.plugins.tab'"), false)
+  assert.match(code, /name: 'settings.section'/)
+})
+
+function strictConnection(extra = {}) {
+  return Object.defineProperty({ ...extra }, 'connection', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      throw new Error('cannot get property "connection" without inject')
+    },
+  })
+}
+
+test('peekConnection reads a strict cordis context without throwing', () => {
+  const connection = fakeConnection()
+  const ctx = strictConnection({
+    reflect: {
+      get(name, required) {
+        assert.equal(name, 'connection')
+        assert.equal(required, false)
+        return connection
+      },
+    },
+  })
+  assert.throws(() => ctx.connection, /cannot get property "connection" without inject/)
+  assert.equal(peekConnection(ctx), connection)
+  assert.equal(peekConnection(strictConnection()), undefined)
+  assert.equal(peekConnection(null), undefined)
+})
+
+test('bindConnection mounts from a strict context and keeps a missing service optional', () => {
+  const connection = fakeConnection()
+  const mounted = []
+  const reflected = strictConnection({
+    reflect: { get() { return connection } },
+    inject() { throw new Error('inject should not run when connection is already available') },
+  })
+  const stop = bindConnection(reflected, (host) => {
+    mounted.push(host)
+    return () => mounted.push('stopped')
+  })
+  assert.equal(mounted.length, 1)
+  assert.equal(mounted[0], connection)
+  stop()
+  assert.equal(mounted[1], 'stopped')
+
+  let injected = 0
+  const absent = strictConnection({
+    inject(names, fn) {
+      injected += 1
+      assert.deepEqual(names, ['connection'])
+      fn({ connection })
+    },
+  })
+  const stopInject = bindConnection(absent, (host) => {
+    mounted.push(host)
+    return () => {}
+  })
+  assert.equal(injected, 1)
+  assert.equal(mounted.at(-1), connection)
+  stopInject()
+
+  const broken = strictConnection({
+    inject() { throw new Error('service connection is not available') },
+  })
+  const stopBroken = bindConnection(broken, () => {
+    throw new Error('should not mount')
+  })
+  assert.equal(typeof stopBroken, 'function')
+  stopBroken()
 })
 
 test('guard update route records an open turn and the next boot prompts', async () => {
