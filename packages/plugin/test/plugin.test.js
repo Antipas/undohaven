@@ -183,6 +183,7 @@ test('client bundle registers a settings tab', async () => {
   plugin.apply(ctx)
   assert.equal(registered[0].id, 'undohaven')
   assert.match(registered[0].label, /后悔药/)
+  assert.match(code, /fetch\('\/api\/undohaven\/token'\)/)
   assert.match(code, /Restore only scheduled tasks/)
   assert.match(code, /Restore this session/)
   assert.match(code, /undohaven guard undo/)

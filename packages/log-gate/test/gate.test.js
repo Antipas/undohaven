@@ -337,4 +337,5 @@ test('client bundle registers a settings section', async () => {
   assert.match(registered[0].label, /日志闸门/)
   assert.equal(code.includes("name: 'settings.plugins.tab'"), false)
   assert.match(code, /name: 'settings.section'/)
+  assert.match(code, /fetch\('\/api\/log-gate\/token'\)/)
 })
