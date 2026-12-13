@@ -34,12 +34,12 @@ Versions in this tree:
 
 - `packages/core` — `undohaven-core` 0.1.20
 - `packages/cli` — `undohaven` 0.1.19 (`npx undohaven` also works)
-- `packages/plugin` — `dsh-undohaven` 0.1.17
+- `packages/plugin` — `dsh-undohaven` 0.1.18
 - `packages/pi` — `pi-undohaven` 0.1.3
 - `packages/opencode` — `opencode-undohaven` 0.1.2
-- `packages/log-gate` — `dsh-log-gate` 0.1.8
+- `packages/log-gate` — `dsh-log-gate` 0.1.9
 
-`npx undohaven init` creates a local key and the first encrypted snapshot. Local snapshots need no account; keys stay on the machine. Compatibility declared in the dsh plugin packages: dsh `>=0.2.1-rc.5 <0.3.0`, Node.js `>=24.9`. `undohaven-core` and `pi-undohaven` also run on Node >= 22.19.
+`npx undohaven init` creates a local key and the first encrypted snapshot. Local snapshots need no account; keys stay on the machine. Compatibility declared in the dsh plugin packages: dsh `>=0.2.1-rc.5 <0.4.0`, Node.js `>=24.9`. `undohaven-core` and `pi-undohaven` also run on Node >= 22.19.
 
 ## Encrypted drop
 

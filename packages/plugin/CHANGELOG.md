@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.18
+
+Activation no longer reads `ctx.connection` before that service is injected, so a strict context does not throw and the loopback routes still mount. The settings page registers `settings.section` after `settings.plugins.tab` was removed. `engines.dsh` is `>=0.2.1-rc.5 <0.4.0`.
+
 ## 0.1.17
 
 The settings tab lists `cordis.patch.yml` backups by time and differing key names, and points at poison-message quarantine. Backup contents are not shown.

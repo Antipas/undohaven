@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import vm from 'node:vm'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { zstdCompressSync } from 'node:zlib'
-import { auditHome, readPatchPlugins, renderReport } from '../src/audit.js'
+import { auditHome, profileListsGate, readPatchPlugins, renderReport } from '../src/audit.js'
 import { decideBlock, ruleMatches } from '../src/match.js'
 import { Config, apply, classifyLive, currentRules, mount } from '../index.js'
 
@@ -98,6 +99,40 @@ test('audit report names switches, catch-up, and UndoHaven', async () => {
   assert.match(text, /https:\/\/undohaven\.com/)
   assert.match(text, /delivery-accepted/)
   assert.match(text, /FEEDBACK_ONLY|Telemetry/)
+  await rm(root, { recursive: true, force: true })
+})
+
+test('audit treats a bundle-installed profile as enabled without a patch row', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'log-gate-bundle-'))
+  const dsh = join(root, 'dsh')
+  const profile = join(dsh, 'profiles', 'web')
+  await mkdir(profile, { recursive: true })
+  await writeFile(join(profile, 'package.json'), JSON.stringify({
+    dependencies: { 'dsh-log-gate': '0.1.9' },
+    dsh: { profile: { bundles: ['dsh-log-gate'] } },
+  }))
+  await writeFile(join(profile, 'cordis.patch.yml'), `
+- id: session-log-deepseek
+  config:
+    enabled: true
+`)
+  assert.equal(profileListsGate(await readFile(join(profile, 'package.json'), 'utf8')), true)
+  const report = await auditHome({ dshHome: dsh, agentsHome: join(root, 'agents'), env: {} })
+  assert.equal(report.gate.installed, true)
+  assert.equal(report.gate.mode, 'all')
+  assert.deepEqual(report.gate.rules, [])
+  assert.equal(report.upload.enabled, true)
+  const text = renderReport(report)
+  assert.doesNotMatch(text, /not enabled/)
+  assert.match(text, /mode: all/)
+
+  await writeFile(join(profile, 'cordis.patch.yml'), `
+- id: log-gate
+  disabled: true
+`)
+  const disabled = await auditHome({ dshHome: dsh, agentsHome: join(root, 'agents'), env: {} })
+  assert.equal(disabled.gate.installed, false)
+  assert.match(renderReport(disabled), /not enabled/)
   await rm(root, { recursive: true, force: true })
 })
 
@@ -194,4 +229,112 @@ test('real session-log service omits a blocked session before reading events', a
   const rows = classifyLive(ctx.sessions.list(), { mode: 'listed', rules: ['secret-proj'] })
   assert.equal(rows.find((row) => row.id === 'secret').blocked, true)
   assert.equal(rows.find((row) => row.id === 'open').blocked, false)
+})
+
+function strictConnection(extra = {}) {
+  return Object.defineProperty({ ...extra }, 'connection', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      throw new Error('cannot get property "connection" without inject')
+    },
+  })
+}
+
+test('apply mounts routes when connection cannot be read without inject', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'log-gate-strict-'))
+  const previous = process.env.DSH_LOG_GATE_TOKEN_FILE
+  process.env.DSH_LOG_GATE_TOKEN_FILE = join(root, 'token')
+  try {
+    const registered = []
+    const connection = { fetch: { register(route) { registered.push(route); return () => {} } } }
+    let injected = false
+    const ctx = strictConnection({
+      sessionLogDeepSeek: { registerExclusion() { return () => {} } },
+      sessions: { list() { return [] } },
+      logger: { info() {} },
+      reflect: {
+        get(name, required) {
+          assert.equal(name, 'connection')
+          assert.equal(required, false)
+          return connection
+        },
+      },
+      inject() { injected = true },
+    })
+    const dispose = apply(ctx, { mode: 'all', rules: [] })
+    assert.equal(injected, false)
+    assert.equal(registered.length, 2)
+    assert.equal(registered[1].path, '/api/log-gate/status')
+    dispose()
+
+    const viaInject = strictConnection({
+      sessionLogDeepSeek: { registerExclusion() { return () => {} } },
+      sessions: { list() { return [{ id: 's1', header: { cwd: '/work/secret-proj' } }] } },
+      logger: { info() {} },
+      inject(names, fn) {
+        assert.deepEqual(names, ['connection'])
+        fn({ connection, sessions: { list() { return [{ id: 's1', header: { cwd: '/work/secret-proj' } }] } } })
+      },
+    })
+    const stopInject = apply(viaInject, { mode: 'listed', rules: ['secret-proj'] })
+    assert.equal(registered.length, 4)
+    stopInject()
+
+    const broken = strictConnection({
+      sessionLogDeepSeek: { registerExclusion() { return () => {} } },
+      sessions: { list() { return [] } },
+      logger: { info() {} },
+      inject() { throw new Error('service connection is not available') },
+    })
+    const stopBroken = apply(broken, { mode: 'all', rules: [] })
+    assert.equal(typeof stopBroken, 'function')
+    stopBroken()
+    assert.equal(registered.length, 4)
+  } finally {
+    if (previous === undefined) delete process.env.DSH_LOG_GATE_TOKEN_FILE
+    else process.env.DSH_LOG_GATE_TOKEN_FILE = previous
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('client bundle registers a settings section', async () => {
+  const code = await readFile(new URL('../client.js', import.meta.url), 'utf8')
+  const registered = []
+  const react = {
+    createElement(type, props, ...children) { return { type, props, children } },
+    useState(initial) { return [initial, () => {}] },
+    useEffect() {},
+  }
+  const sandbox = {
+    console,
+    fetch: async () => ({ json: async () => ({}) }),
+    __ModuleLoader__: { load(reg) { sandbox.registration = reg } },
+  }
+  sandbox.globalThis = sandbox
+  vm.runInNewContext(code, sandbox, { filename: 'client.js' })
+  const plugin = sandbox.registration.factory((id) => {
+    if (id === 'react') return react
+    throw new Error(id)
+  })
+  assert.equal(plugin.inject.length, 1)
+  assert.equal(plugin.inject[0], 'slots')
+  plugin.apply({
+    slots: {
+      inject(name, fn) {
+        assert.equal(name, 'settings.section')
+        fn()
+      },
+      register(meta, component) {
+        registered.push(meta)
+        assert.equal(typeof component, 'function')
+        component({ close() {} })
+      },
+    },
+  })
+  assert.equal(registered[0].name, 'settings.section')
+  assert.equal(registered[0].id, 'log-gate')
+  assert.match(registered[0].label, /日志闸门/)
+  assert.equal(code.includes("name: 'settings.plugins.tab'"), false)
+  assert.match(code, /name: 'settings.section'/)
 })

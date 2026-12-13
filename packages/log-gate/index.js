@@ -111,6 +111,52 @@ export function mount(connection, ctx, config, env = process.env) {
   }
 }
 
+/**
+ * Cordis throws `cannot get property "connection" without inject` when a
+ * plugin reads a service it did not declare. Optional chaining does not
+ * catch that. `reflect.get(name, false)` is the non-throwing probe.
+ */
+export function peekConnection(ctx) {
+  if (!ctx || typeof ctx !== 'object') return undefined
+  try {
+    return ctx.connection
+  } catch {
+    /* undeclared service access throws before the property can be read */
+  }
+  try {
+    const reflect = ctx.reflect
+    if (reflect && typeof reflect.get === 'function') return reflect.get('connection', false)
+  } catch {
+    return undefined
+  }
+  return undefined
+}
+
+/** Mount loopback routes when connection is already available. A missing service leaves them unmounted. */
+export function bindConnection(ctx, use) {
+  let unmount = () => {}
+  const attach = (host) => {
+    const connection = peekConnection(host)
+    if (typeof connection?.fetch?.register !== 'function') return
+    const stop = use(connection, host)
+    if (typeof stop === 'function') unmount = stop
+  }
+  const ready = peekConnection(ctx)
+  if (typeof ready?.fetch?.register === 'function') attach(ctx)
+  else if (ctx && typeof ctx.inject === 'function') {
+    try {
+      ctx.inject(['connection'], (scoped) => attach(scoped || ctx))
+    } catch {
+      /* the status route is optional outside a web profile */
+    }
+  }
+  return () => {
+    const stop = unmount
+    unmount = () => {}
+    stop()
+  }
+}
+
 export function apply(ctx, config = {}) {
   const exclude = (request) => {
     const session = ctx.sessions?.get?.(request.sessionId)
@@ -119,20 +165,9 @@ export function apply(ctx, config = {}) {
   const stop = ctx.sessionLogDeepSeek.registerExclusion(exclude)
   const rows = classifyLive(typeof ctx.sessions?.list === 'function' ? ctx.sessions.list() : [], config)
   log(ctx, statusMessage(rows, config))
-  let unmount = () => {}
-  const attach = (host) => {
-    if (typeof host?.connection?.fetch?.register === 'function') unmount = mount(host.connection, host, config) || (() => {})
-  }
-  if (typeof ctx.connection?.fetch?.register === 'function') attach(ctx)
-  else if (typeof ctx.inject === 'function') {
-    try {
-      ctx.inject(['connection'], (child) => { attach(child) })
-    } catch {
-      /* the status route is optional */
-    }
-  }
+  const release = bindConnection(ctx, (connection, host) => mount(connection, host, config))
   return () => {
-    unmount()
+    release()
     return stop?.()
   }
 }
