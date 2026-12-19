@@ -1,0 +1,1026 @@
+[
+  {
+    "slug": "agent-deleted-home-directory",
+    "title": "Your agent deleted your home directory — UndoHaven",
+    "zh": "agent 把家目录删了，还能救回什么 — 后悔药 UndoHaven",
+    "h1": "Your agent deleted your home directory: what you can still recover",
+    "zhH1": "agent 把家目录删了，还能救回什么",
+    "description": "Stop the agent, then restore an UndoHaven snapshot that was not stored on the wiped disk. Local copies on that disk are usually gone.",
+    "zhDescription": "先停掉 agent。不在这块盘上的 UndoHaven 快照还可以恢复；和家目录在同一块盘上的副本通常一起没了。",
+    "command": "undohaven restore --to SNAPSHOT_ID --scope all",
+    "body": "Stop the agent and do not keep writing to the wiped disk. A snapshot that lived on that same disk is probably gone with it. If an encrypted copy exists elsewhere, quit dsh and run undohaven restore --to SNAPSHOT_ID --scope all in a new directory.",
+    "zhBody": "先停掉 agent，不要继续往这块盘上写。和家目录在同一块盘上的快照，多半一起没了。别处还有加密副本时，退出 dsh，在新目录执行 undohaven restore --to SNAPSHOT_ID --scope all。",
+    "steps": [
+      "Quit dsh so it is not holding a session lock. UndoHaven refuses to restore while that lock is held.",
+      "Run undohaven list and pick a snapshot that was stored off the wiped disk, or one you already copied to another machine.",
+      "undohaven restore --to SNAPSHOT_ID --scope all writes the saved dsh home back. It takes a safety snapshot first."
+    ],
+    "zhSteps": [
+      "退出 dsh。它还占着会话锁时，UndoHaven 会拒绝恢复。",
+      "用 undohaven list 选一份不在被清空磁盘上的快照。",
+      "undohaven restore --to SNAPSHOT_ID --scope all 会先做安全快照，再把保存的 dsh 家目录写回去。"
+    ],
+    "manual": "Without UndoHaven, recovery is whatever the disk still has: another backup, or files the agent did not delete. There is no verified dsh command that reconstructs a wiped home from the vendor.",
+    "zhManual": "不用 UndoHaven 时，只能指望磁盘上还在的其他备份。没有核对到能从厂商侧重建被清空家目录的 dsh 命令。",
+    "links": [
+      [
+        "/answers/restore-deleted-dsh-session",
+        "Restore a deleted session"
+      ],
+      [
+        "/answers/snapshot-before-dsh-upgrade",
+        "Snapshot before an upgrade"
+      ],
+      [
+        "/docs/rescue",
+        "Rescue a profile"
+      ]
+    ],
+    "extraSections": [
+      {
+        "h2": "Windows PowerShell $HOME deletion",
+        "zhH2": "Windows PowerShell 误删 $HOME",
+        "paragraphs": [
+          "Discussion #15649 is a GitHub Discussion, not an Issue. On Windows desktop 0.3.0-rc.2, an agent PowerShell script tried to assign $home. PowerShell treats $home and $HOME as the same read-only automatic variable, so the assignment failed and $home still pointed at the user profile. The next Remove-Item -Recurse -Force deleted the real home directory, including .dsh.",
+          "A backup that lived on that same disk goes with the folder. Shadow Copies recovered much of this incident later, but that is not guaranteed. An off-machine encrypted copy (Pro), made beforehand, is the copy that is not on the wiped disk."
+        ],
+        "zhParagraphs": [
+          "讨论 #15649 是 GitHub Discussion，不是 Issue。Windows 桌面端 0.3.0-rc.2 上，agent 的 PowerShell 脚本试图给 $home 赋值。PowerShell 把 $home 和只读自动变量 $HOME 当成同一个名字，赋值失败后 $home 仍指向用户主目录。随后的 Remove-Item -Recurse -Force 删掉了真正的家目录，包括 .dsh。",
+          "和这个文件夹在同一块盘上的备份会一起没。这次事故后来从卷影副本找回了大部分内容，但这没有保证。事先做好的机外加密副本（专业版），才是不在被清空磁盘上的那一份。"
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "turn-off-dsh-session-log-upload",
+    "title": "Stop dsh session-log upload — UndoHaven",
+    "zh": "关掉 dsh 会话日志上传 — 后悔药 UndoHaven",
+    "h1": "How to stop dsh uploading session logs",
+    "zhH1": "怎么关掉 dsh 的会话日志上传",
+    "description": "The session-log-deepseek enabled switch turns official session-log upload off. dsh-log-gate can skip chosen projects instead. Telemetry is a different switch.",
+    "zhDescription": "session-log-deepseek 的 enabled 可以关掉官方会话日志上传。只想跳过部分项目时用 dsh-log-gate。遥测是另一个开关。",
+    "command": "dsh-log-gate audit",
+    "body": "The session-log-deepseek plugin has an enabled switch that turns the whole official session-log upload off. To skip only some projects, the third-party dsh-log-gate plugin registers an exclusion for those directories. That switch does not control telemetry.",
+    "zhBody": "session-log-deepseek 的 enabled 开关能把官方会话日志上传整个关掉。只想跳过部分项目时，第三方插件 dsh-log-gate 按目录注册排除。这个开关不管遥测。",
+    "steps": [
+      "In the profile cordis.patch.yml, a row with id session-log-deepseek and config.enabled: false turns the uploader off. The schema default is true.",
+      "To skip listed projects instead, install dsh-log-gate and set mode: listed with project names, directories, or globs. mode: all skips every live session.",
+      "dsh-log-gate audit prints the upload switch, the telemetry switch, and whether a local log still has an unsent suffix."
+    ],
+    "zhSteps": [
+      "在 profile 的 cordis.patch.yml 里，id 为 session-log-deepseek 且 config.enabled 为 false 会关掉上传。默认是 true。",
+      "只跳过列出的项目时，安装 dsh-log-gate，mode 设为 listed，并写上项目名、目录或 glob。mode: all 会跳过每个实时会话。",
+      "dsh-log-gate audit 会打印上传开关、遥测开关，以及本地日志里有没有未发送的后缀。"
+    ],
+    "manual": "The exclusion callback only receives a session id and an optional purpose. dsh-log-gate reads the live session cwd. If that cwd is missing, listed mode does not guess.",
+    "zhManual": "排除回调只有会话编号和可选的 purpose。dsh-log-gate 再读实时会话的 cwd。读不到时，按列表的模式不会猜。",
+    "links": [
+      [
+        "/log-gate",
+        "Log gate"
+      ],
+      [
+        "/docs/install",
+        "Install UndoHaven"
+      ]
+    ]
+  },
+  {
+    "slug": "dsh-telemetry-off",
+    "title": "Turn off dsh telemetry — UndoHaven",
+    "zh": "关掉 dsh 遥测 — 后悔药 UndoHaven",
+    "h1": "dsh telemetry: what is sent and how to turn it off",
+    "zhH1": "dsh 遥测发了什么、怎么关",
+    "description": "Session telemetry is session-telemetry-otel, default FEEDBACK_ONLY, separate from session-log upload. A non-empty DSH_TELEMETRY_DISABLED opts the launcher out.",
+    "zhDescription": "会话遥测是 session-telemetry-otel，默认 FEEDBACK_ONLY，和会话日志上传不是同一个开关。非空的 DSH_TELEMETRY_DISABLED 会让启动器关掉它。",
+    "command": "dsh-log-gate audit",
+    "body": "Telemetry is the session-telemetry-otel plugin. Its stock default is FEEDBACK_ONLY, which is not the same switch as official session-log upload. dsh-log-gate audit lists the on-disk mode and the DSH_TELEMETRY_DISABLED environment variable.",
+    "zhBody": "遥测由 session-telemetry-otel 控制，默认 FEEDBACK_ONLY，和官方会话日志上传不是同一个开关。dsh-log-gate audit 会列出磁盘上的模式和 DSH_TELEMETRY_DISABLED。",
+    "steps": [
+      "FEEDBACK_ONLY, the default in the stock profile, exports a session prefix only after explicit feedback. Ordinary chatting does not start that export.",
+      "A non-empty DSH_TELEMETRY_DISABLED, including the letters false or the digit 0, makes the launcher append a disabled row for session-telemetry-otel.",
+      "dsh-log-gate does not change this switch. The audit report only reads the patch and the environment."
+    ],
+    "zhSteps": [
+      "默认 FEEDBACK_ONLY 只在你明确提交反馈之后才导出一段会话。平时对话不会触发这次导出。",
+      "DSH_TELEMETRY_DISABLED 只要非空，包括 false 或 0，启动器就会给 session-telemetry-otel 加一行 disabled。",
+      "dsh-log-gate 不改这个开关。体检只读取补丁和环境变量。"
+    ],
+    "manual": "The stock profile comment names DSH_TELEMETRY_MODE and DSH_TELEMETRY_OTLP_URL as further overrides. This page does not invent extra flags.",
+    "zhManual": "上游默认配置还提到 DSH_TELEMETRY_MODE 和 DSH_TELEMETRY_OTLP_URL。本页不发明其他参数。",
+    "links": [
+      [
+        "/log-gate",
+        "Log gate"
+      ],
+      [
+        "/answers/what-can-undohaven-see",
+        "What UndoHaven can see"
+      ]
+    ]
+  },
+  {
+    "slug": "uninstall-dsh-keep-sessions",
+    "title": "Uninstall dsh and keep sessions — UndoHaven",
+    "zh": "卸载 dsh 前保住会话 — 后悔药 UndoHaven",
+    "h1": "Uninstall dsh without losing your sessions",
+    "zhH1": "卸载 dsh 前先保住会话和配置",
+    "description": "The 0.2.2-rc.1 launcher has no uninstall flag. Snapshot first, then remove the install. Sessions live under $DSH_HOME/sessions.",
+    "zhDescription": "0.2.2-rc.1 的启动器没有 uninstall 参数。先做快照再卸掉安装。会话在 $DSH_HOME/sessions。",
+    "command": "undohaven snapshot",
+    "body": "The dsh 0.2.2-rc.1 launcher does not have an uninstall command. Take an UndoHaven snapshot before you remove the program. After you install dsh again, undohaven restore --to SNAPSHOT_ID puts the saved home back.",
+    "zhBody": "dsh 0.2.2-rc.1 的启动器没有 uninstall 命令。卸掉程序之前先做一份 UndoHaven 快照。重装之后用 undohaven restore --to SNAPSHOT_ID 放回去。",
+    "steps": [
+      "Quit dsh. Run undohaven snapshot so the encrypted copy includes sessions, profile config, and plugin state.",
+      "Sessions are stored under $DSH_HOME/sessions (the stock profile sets the jsonl root to dshHomePath('sessions')). Profile config is $DSH_HOME/profiles/<name>/cordis.patch.yml.",
+      "If you copy files by hand, copy the session directory and the profile together. A session file alone does not restore plugin config."
+    ],
+    "zhSteps": [
+      "退出 dsh，运行 undohaven snapshot。加密副本会带上会话、profile 配置和插件状态。",
+      "会话在 $DSH_HOME/sessions。默认配置把 jsonl 根目录设为 dshHomePath('sessions')。profile 配置在 $DSH_HOME/profiles/<name>/cordis.patch.yml。",
+      "手工复制时要把会话目录和 profile 一起复制。只有会话文件并不等于恢复插件配置。"
+    ],
+    "manual": "Removing the dsh package does not, by itself, delete $DSH_HOME. Keep that directory, or a snapshot of it, if you want the sessions later.",
+    "zhManual": "卸掉 dsh 程序本身不会自动删除 $DSH_HOME。想留下会话，就保留这个目录或它的快照。",
+    "links": [
+      [
+        "/docs/snapshot",
+        "Snapshots"
+      ],
+      [
+        "/docs/restore",
+        "Restore"
+      ]
+    ]
+  },
+  {
+    "slug": "upgrade-dsh-safely",
+    "title": "Upgrade dsh safely — UndoHaven",
+    "zh": "升级 dsh 前先做快照 — 后悔药 UndoHaven",
+    "h1": "Upgrade dsh without getting stuck",
+    "zhH1": "升级 dsh 前要做的一件事",
+    "description": "There is no dsh upgrade flag in the 0.2.2-rc.1 launcher. Snapshot first. A newer storage stamp can stop an older build from starting.",
+    "zhDescription": "0.2.2-rc.1 的启动器没有 dsh upgrade 参数。先做快照。更新的存储版本戳可能让旧版本无法启动。",
+    "command": "undohaven snapshot",
+    "body": "A newer dsh build can stamp storage so the older build refuses to start. Take a snapshot before you upgrade. The 0.2.2-rc.1 launcher has no upgrade subcommand; update the package with the same tool that installed it.",
+    "zhBody": "较新的 dsh 可能写下存储版本戳，旧版本因此拒绝启动。升级前先做快照。0.2.2-rc.1 的启动器没有 upgrade 子命令，用当初安装它的包管理器来更新。",
+    "steps": [
+      "Quit dsh and run undohaven snapshot. If dsh-undohaven is installed, it also pins a pre-upgrade snapshot when the dsh base package version changes.",
+      "Upgrade dsh with npm or pnpm, whichever you used to install it. Do not look for a dsh upgrade flag; the launcher does not have one.",
+      "If the new build will not start, undohaven restore --to PRE_UPGRADE_SNAPSHOT_ID can put the previous home back, then install the older package again."
+    ],
+    "zhSteps": [
+      "退出 dsh 并运行 undohaven snapshot。装了 dsh-undohaven 时，dsh 基础包版本变化还会钉住一张升级前快照。",
+      "用当初的 npm 或 pnpm 升级 dsh。启动器没有 dsh upgrade 参数。",
+      "新版本起不来时，可以用 undohaven restore --to PRE_UPGRADE_SNAPSHOT_ID 放回之前的家目录，再装回旧包。"
+    ],
+    "manual": "The plugin manager is dsh plugin --profile <name>, which forwards the rest of the arguments to pnpm. Documented examples are add, remove, and why.",
+    "zhManual": "插件管理是 dsh plugin --profile <name>，后面的参数原样交给 pnpm。文档里的例子是 add、remove 和 why。",
+    "links": [
+      [
+        "/answers/snapshot-before-dsh-upgrade",
+        "Snapshot before an upgrade"
+      ],
+      [
+        "/answers/downgrade-dsh-after-upgrade",
+        "Downgrade after an upgrade"
+      ],
+      [
+        "/docs/rescue",
+        "Rescue a profile"
+      ]
+    ],
+    "extraSections": [
+      {
+        "h2": "dsh 0.3.0 plugin compatibility cliff",
+        "zhH2": "dsh 0.3.0 插件兼容悬崖",
+        "paragraphs": [
+          "Discussion #15901 is a GitHub Discussion, not an Issue. It measured 622 catalog entries whose engines.dsh is written as <0.3.0. Those ranges still install on 0.3.0-rc builds, because a pre-release sorts below 0.3.0. They will be rejected when 0.3.0 stable drops the -rc suffix.",
+          "undohaven doctor is a read-only check. It does not install or rewrite plugins. dsh-undohaven supports >=0.2.1-rc.5 <0.4.0."
+        ],
+        "zhParagraphs": [
+          "讨论 #15901 是 GitHub Discussion，不是 Issue。它统计到 622 条目录项把 engines.dsh 写成 <0.3.0。这些范围在 0.3.0-rc 上仍能安装，因为预发布版本排在 0.3.0 前面。等 0.3.0 正式版去掉 -rc 之后，它们会被拒绝。",
+          "undohaven doctor 是只读检查，不会安装或改写插件。dsh-undohaven 支持 >=0.2.1-rc.5 <0.4.0。"
+        ],
+        "steps": [
+          "Quit dsh and run undohaven snapshot before the upgrade.",
+          "Run undohaven doctor and read the compatibility report. The free command only reports.",
+          "If a plugin declares <0.3.0, expect 0.3.0 stable to refuse it even if 0.3.0-rc still installs it.",
+          "Keep dsh-undohaven on a release whose range is >=0.2.1-rc.5 <0.4.0."
+        ],
+        "zhSteps": [
+          "升级前退出 dsh，并运行 undohaven snapshot。",
+          "运行 undohaven doctor，阅读兼容性报告。免费命令只报告。",
+          "插件如果写着 <0.3.0，即使 0.3.0-rc 还能装，也要预期 0.3.0 正式版会拒绝它。",
+          "dsh-undohaven 使用声明范围为 >=0.2.1-rc.5 <0.4.0 的版本。"
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "dsh-plugin-update-broke",
+    "title": "A dsh plugin update broke startup — UndoHaven",
+    "zh": "插件更新后 dsh 起不来 — 后悔药 UndoHaven",
+    "h1": "A plugin update broke dsh: roll back the profile",
+    "zhH1": "插件更新后 dsh 坏了，怎么回到更新前",
+    "description": "Read the dsh error, then restore the profile from a snapshot. dsh plugin --profile <name> remove <package> forwards to pnpm.",
+    "zhDescription": "先看 dsh 的报错，再从快照恢复 profile。dsh plugin --profile <name> remove <package> 会把参数交给 pnpm。",
+    "command": "dsh plugin --profile PROFILE remove PACKAGE",
+    "body": "When a plugin update stops dsh from starting, the launcher error names the failure. Restore the profile from a snapshot taken before the update, or remove that package with dsh plugin --profile PROFILE remove PACKAGE.",
+    "zhBody": "插件更新导致 dsh 起不来时，先看启动器报错。用更新前的快照恢复 profile，或执行 dsh plugin --profile PROFILE remove PACKAGE 卸掉那个包。",
+    "steps": [
+      "Quit any running dsh. Read the startup error to see which package failed.",
+      "If you have a snapshot, undohaven restore --to SNAPSHOT_ID --scope config writes the saved profile config back. --scope all also restores sessions.",
+      "dsh plugin --profile PROFILE remove PACKAGE forwards to pnpm in that profile directory. The launcher documents add, remove, and why; a versioned add is the same forwarding."
+    ],
+    "zhSteps": [
+      "退出还在跑的 dsh，从启动报错里看是哪个包失败。",
+      "有快照时，undohaven restore --to SNAPSHOT_ID --scope config 会写回保存的 profile 配置。--scope all 连会话一起恢复。",
+      "dsh plugin --profile PROFILE remove PACKAGE 在该 profile 目录里转给 pnpm。文档里的例子是 add、remove、why。"
+    ],
+    "manual": "There is no verified dsh flag that pins every plugin while updating the others. After a restore, add one package back at a time.",
+    "zhManual": "没有核对到能在更新其他插件时钉住某一个插件的 dsh 参数。恢复之后一次加回一个包。",
+    "links": [
+      [
+        "/answers/dsh-rollback",
+        "Roll back"
+      ],
+      [
+        "/docs/restore",
+        "Restore scopes"
+      ]
+    ]
+  },
+  {
+    "slug": "backup-dsh-on-wsl",
+    "title": "Back up dsh in WSL — UndoHaven",
+    "zh": "WSL 里的 dsh 怎么备份 — 后悔药 UndoHaven",
+    "h1": "Back up dsh running in WSL",
+    "zhH1": "WSL 里的 dsh 怎么备份",
+    "description": "Run undohaven inside the same Linux environment as dsh. The snapshot is the Linux DSH_HOME, not a Windows path. No WSL-specific dsh flag was found.",
+    "zhDescription": "在和 dsh 同一个 Linux 环境里运行 undohaven。快照是 Linux 侧的 DSH_HOME，不是 Windows 路径。没有找到专门的 WSL 参数。",
+    "command": "undohaven snapshot",
+    "body": "Run undohaven inside WSL, in the same Linux environment as dsh. The snapshot is that Linux DSH_HOME, not the Windows home. The 0.2.2-rc.1 launcher has no WSL-specific flag.",
+    "zhBody": "在 WSL 里、和 dsh 同一个 Linux 环境中运行 undohaven。快照是这个 Linux 的 DSH_HOME，不是 Windows 家目录。0.2.2-rc.1 的启动器没有专门的 WSL 参数。",
+    "steps": [
+      "In the WSL shell, check echo \"$DSH_HOME\". If it is empty, dsh uses ~/.dsh inside that Linux filesystem.",
+      "undohaven snapshot writes the encrypted copy under $DSH_HOME/undohaven by default.",
+      "Restoring onto another machine needs a matching Linux layout. UndoHaven does not rewrite absolute paths inside the snapshot."
+    ],
+    "zhSteps": [
+      "在 WSL 的 shell 里看 echo \"$DSH_HOME\"。空的话，dsh 用这个 Linux 文件系统里的 ~/.dsh。",
+      "undohaven snapshot 默认把加密副本写到 $DSH_HOME/undohaven。",
+      "恢复到另一台机器时，Linux 布局要能对上。UndoHaven 不会改写快照里的绝对路径。"
+    ],
+    "manual": "Copying only the Windows-side folder will miss a DSH_HOME that lives in the WSL filesystem. Copy or snapshot the Linux path.",
+    "zhManual": "只复制 Windows 侧的文件夹，会漏掉放在 WSL 文件系统里的 DSH_HOME。要复制或快照那个 Linux 路径。",
+    "links": [
+      [
+        "/docs/install",
+        "Install"
+      ],
+      [
+        "/answers/move-dsh-to-new-computer",
+        "Move to a new computer"
+      ]
+    ]
+  },
+  {
+    "slug": "where-dsh-stores-data",
+    "title": "Where dsh stores sessions and config — UndoHaven",
+    "zh": "dsh 的数据存在哪 — 后悔药 UndoHaven",
+    "h1": "Where dsh keeps sessions, config and plugins",
+    "zhH1": "dsh 的会话、配置、插件都存在哪",
+    "description": "DSH_HOME defaults to ~/.dsh. Sessions are under sessions/. Each profile lives in profiles/<name>/, including cordis.patch.yml.",
+    "zhDescription": "DSH_HOME 默认是 ~/.dsh。会话在 sessions/。每个 profile 在 profiles/<name>/，其中有 cordis.patch.yml。",
+    "command": "undohaven doctor",
+    "body": "dsh keeps its home at $DSH_HOME, or ~/.dsh when that variable is unset. The stock profile stores session logs under $DSH_HOME/sessions and profile files under $DSH_HOME/profiles/<name>.",
+    "zhBody": "dsh 的家目录是 $DSH_HOME，没设置时是 ~/.dsh。默认配置把会话日志放在 $DSH_HOME/sessions，profile 放在 $DSH_HOME/profiles/<name>。",
+    "steps": [
+      "$DSH_HOME/sessions holds project directories, then one directory per session, then session.vN.jsonl.zstd (or .jsonl if compression is off).",
+      "$DSH_HOME/profiles/<name>/cordis.patch.yml is that profile's patch. $DSH_HOME/profiles/<name>/package.json lists plugin packages. pnpm install lives beside them.",
+      "$DSH_HOME/cordis.patch.yml, when present, is a home-level overlay. $DSH_HOME/.anonymous-user-id is an id file used by telemetry, not a session.",
+      "UndoHaven's own state is $DSH_HOME/undohaven. A snapshot can include the rest of the home and skip that directory."
+    ],
+    "zhSteps": [
+      "$DSH_HOME/sessions 下面是项目目录、每个会话一个目录，以及 session.vN.jsonl.zstd（关掉压缩时是 .jsonl）。",
+      "$DSH_HOME/profiles/<name>/cordis.patch.yml 是该 profile 的补丁。package.json 列出插件包。",
+      "如果有 $DSH_HOME/cordis.patch.yml，它是家目录这一层的覆盖。$DSH_HOME/.anonymous-user-id 是遥测用的身份文件，不是会话。",
+      "UndoHaven 自己的状态在 $DSH_HOME/undohaven。快照可以包含家目录的其余部分并跳过这个目录。"
+    ],
+    "manual": "Cache directories and node_modules under a profile can be reinstalled. Session logs and cordis.patch.yml cannot be rebuilt from the package alone.",
+    "zhManual": "profile 里的缓存和 node_modules 可以重装。会话日志和 cordis.patch.yml 不能只靠安装包重建。",
+    "links": [
+      [
+        "/answers/dsh-backup",
+        "Back up dsh"
+      ],
+      [
+        "/encryption",
+        "Encryption"
+      ]
+    ]
+  },
+  {
+    "slug": "import-dsh-session",
+    "title": "Move one dsh session to another computer — UndoHaven",
+    "zh": "把单个 dsh 会话搬到另一台电脑 — 后悔药 UndoHaven",
+    "h1": "Move one dsh session to another computer",
+    "zhH1": "把单个 dsh 会话搬到另一台电脑",
+    "description": "No dsh import-session flag was found in 0.2.2-rc.1. Restore with undohaven restore --to SNAPSHOT_ID --scope sessions, or copy the session directory.",
+    "zhDescription": "在 0.2.2-rc.1 里没有找到 dsh 的导入会话参数。可以用 undohaven restore --to SNAPSHOT_ID --scope sessions，或复制会话目录。",
+    "command": "undohaven restore --to SNAPSHOT_ID --scope sessions",
+    "body": "The 0.2.2-rc.1 launcher has no import-session command. To move one session, restore an UndoHaven snapshot with --scope sessions, or copy that session's directory under $DSH_HOME/sessions. The storage generation on both sides needs to match.",
+    "zhBody": "0.2.2-rc.1 的启动器没有导入会话的命令。搬一个会话时，用 UndoHaven 的 --scope sessions 恢复，或复制 $DSH_HOME/sessions 下那个会话目录。两边的存储版本需要一致。",
+    "steps": [
+      "undohaven restore --to SNAPSHOT_ID --scope sessions writes session files and leaves unrelated config alone.",
+      "A manual copy is the session directory (the folder that contains session.vN.jsonl.zstd), not a loose jsonl next to it. The stock layout is project directory, then session directory, then the generation file.",
+      "Moving the whole home, including plugins, is undohaven migrate-machine --to SNAPSHOT_ID on a Pro account. That is a different command from a single-session restore."
+    ],
+    "zhSteps": [
+      "undohaven restore --to SNAPSHOT_ID --scope sessions 会写回会话文件，不动无关配置。",
+      "手工复制的是包含 session.vN.jsonl.zstd 的会话目录。默认布局是项目目录、会话目录、再是世代文件。",
+      "连插件一起搬整份家目录，是专业版上的 undohaven migrate-machine --to SNAPSHOT_ID。那和只恢复一个会话不是同一条命令。"
+    ],
+    "manual": "Do not invent an import flag. If the destination dsh is a different storage generation, the older or newer build may refuse the file. Snapshot first.",
+    "zhManual": "不要假设存在导入参数。目标 dsh 的存储世代不同时，旧版或新版都可能拒绝这个文件。先做快照。",
+    "links": [
+      [
+        "/answers/move-dsh-to-new-computer",
+        "Move the whole home"
+      ],
+      [
+        "/docs/restore",
+        "Restore"
+      ]
+    ]
+  },
+  {
+    "slug": "undo-ai-agent-changes",
+    "title": "Undo coding-agent changes — UndoHaven",
+    "zh": "撤销编码 agent 的改动 — 后悔药 UndoHaven",
+    "h1": "Undo what a coding agent changed: git vs snapshots",
+    "zhH1": "撤销编码 agent 的改动：git 和快照的区别",
+    "description": "Git restores committed project files. It does not restore the dsh home, sessions, or uncommitted files outside the repo. UndoHaven snapshots the dsh home.",
+    "zhDescription": "git 恢复已提交的项目文件。它不恢复 dsh 家目录、会话，或仓库外没提交的文件。UndoHaven 给 dsh 家目录做快照。",
+    "command": "undohaven restore --to SNAPSHOT_ID --scope all",
+    "body": "Git can put a repository back to a commit. It does not cover the dsh home, session logs, or files the agent never committed. A snapshot covers the agent home. Tools that undo a single edit are a different job from a full home snapshot.",
+    "zhBody": "git 可以把仓库退回某次提交。它不管 dsh 家目录、会话日志，或从未提交的文件。快照覆盖的是 agent 的家目录。撤销单次编辑的工具和整份家目录快照不是同一件事。",
+    "steps": [
+      "For tracked project files, use git in that repository. UndoHaven does not replace git history.",
+      "For the dsh home, quit dsh and run undohaven restore --to SNAPSHOT_ID --scope all. Narrow it with --scope sessions, storages, or config.",
+      "See also the undo-dsh-changes page for a dsh-specific restore."
+    ],
+    "zhSteps": [
+      "已跟踪的项目文件用仓库里的 git。UndoHaven 不替代 git 历史。",
+      "dsh 家目录则先退出 dsh，再运行 undohaven restore --to SNAPSHOT_ID --scope all。也可以用 --scope sessions、storages 或 config。",
+      "只针对 dsh 的恢复见 undo-dsh-changes。"
+    ],
+    "manual": "If the only copy of a file was uncommitted and not in a snapshot, neither git nor UndoHaven can recreate it.",
+    "zhManual": "如果文件只存在于未提交的工作区，而且没有快照，git 和 UndoHaven 都无法把它变出来。",
+    "links": [
+      [
+        "/answers/undo-dsh-changes",
+        "Undo dsh changes"
+      ],
+      [
+        "/",
+        "UndoHaven"
+      ]
+    ]
+  },
+  {
+    "slug": "encrypted-backup-agent-config",
+    "title": "Encrypted backup of agent config — UndoHaven",
+    "zh": "加密备份 agent 配置 — 后悔药 UndoHaven",
+    "h1": "Back up agent config and keys without exposing them",
+    "zhH1": "备份 agent 配置和密钥，又不让服务器看到",
+    "description": "UndoHaven encrypts the snapshot on the machine. The server sees account id, device id, device label, time, kind, dsh version, the credential flag, padded size, chunk count, manifest size, and HMAC chunk ids. Credential files are excluded unless you opt in.",
+    "zhDescription": "UndoHaven 在本机加密快照。服务器能看到的是账户 id、设备 id、设备名、时间、快照种类、dsh 版本、是否包含凭据、填充后的大小、分块数量、清单大小和 HMAC 分块编号。凭据文件默认排除。",
+    "command": "undohaven snapshot",
+    "body": "The snapshot is encrypted on this machine before anything is uploaded. The server can see an account id, a device id, a device label, a timestamp, the snapshot kind, the dsh version, the credential flag, a padded byte total, the chunk count, the manifest size, and HMAC chunk ids. It cannot see paths or your passphrase. Credential files are left out unless you pass --include-credentials, and that option is a Pro feature.",
+    "zhBody": "快照在上传前就在本机加密。服务器能看到账户 id、设备 id、设备名、时间、快照种类、dsh 版本、是否包含凭据、填充后的总字节、分块数量、清单大小和 HMAC 分块编号。它看不到路径和口令。除非你加上 --include-credentials，凭据文件不会进入快照，而且那是专业版选项。",
+    "steps": [
+      "undohaven snapshot with only UNDOHAVEN_PASSPHRASE set stays local. No account is required.",
+      "Default excludes include .credentials.yaml and .env. Do not expect those files in the snapshot unless you opted in.",
+      "Losing both the passphrase and the recovery code means the encrypted copy cannot be opened. There is no reset."
+    ],
+    "zhSteps": [
+      "只设置 UNDOHAVEN_PASSPHRASE 时，undohaven snapshot 留在本机，不需要账户。",
+      "默认会排除 .credentials.yaml 和 .env。没有主动打开时，不要以为这些文件在快照里。",
+      "口令和恢复码都丢了，加密副本就打不开。没有重置。"
+    ],
+    "manual": "Copying config files to a cloud drive stores them as plaintext unless you encrypt them yourself. That is a different tradeoff.",
+    "zhManual": "把配置文件拷到网盘，如果你自己不加密，那就是明文。那是另一种取舍。",
+    "links": [
+      [
+        "/encryption",
+        "Encryption"
+      ],
+      [
+        "/answers/what-can-undohaven-see",
+        "What UndoHaven can see"
+      ],
+      [
+        "/docs/install",
+        "Install"
+      ]
+    ]
+  },
+  {
+    "slug": "subagent-catalog-makes-session-unopenable",
+    "manualFirst": true,
+    "discussion": "https://github.com/deepseek-ai/deepseek-harness/discussions/13240",
+    "title": "A named subagent row makes the session unopenable — UndoHaven",
+    "zh": "补一条带名字的子代理记录后，会话打不开 — 后悔药 UndoHaven",
+    "h1": "A subagent created before 0.2.2: do not append a second catalog row",
+    "zhH1": "0.2.2 之前的子代理：不要再追加一条目录记录",
+    "description": "Old subagent catalog rows have a label and no name. A second row for the same child makes the session fail to open. Copy the log first. rc.3 had no naming migration as of the 2026-11-13 tag check.",
+    "zhDescription": "旧的子代理目录行有 label、没有 name。同一 child 再追加一行，整个会话会打不开。先复制日志。截至 2026-11-13 的 rc.3 标签检查，没有命名迁移。",
+    "command": "npx undohaven init",
+    "body": "Discussion #13240 reports subagents created before 0.2.2. Their subagent/catalog rows stay at version 0: a label, and no name. Surfaces that address a child by name fall back to the raw session id. Appending a second catalog row for the same childId, or a duplicate sibling name, makes the V4 reader reject the whole session. The thread was still open on 2026-11-15, with no accepted answer. A check of tag dsh-v0.2.2-rc.3 on 2026-11-13 found no migration that names those old rows.",
+    "zhBody": "讨论 #13240 写的是 0.2.2 之前创建的子代理。它们的 subagent/catalog 仍是 version 0：有 label，没有 name。按名字找子代理的界面会退回原始会话 id。给同一个 childId 再追加一条目录记录，或兄弟之间重名，V4 读取会拒绝整个会话。2026-11-15 该讨论仍开放，没有被采纳的答复。2026-11-13 对照标签 dsh-v0.2.2-rc.3，没有给这些旧行补名字的迁移。",
+    "steps": [
+      "Quit dsh. Copy the parent session directory, the folder that contains session.vN.jsonl.zstd, to another disk before you change anything.",
+      "Do not append another subagent/catalog event for a child that already has one. The reported errors are duplicate catalog child and duplicate catalog child name.",
+      "If the session already will not open, put the copied log back. Do not ask the agent to rewrite the log.",
+      "Leaving a version-0 child unnamed is the state the report describes, and that session can still open. A comment suggested deriving a name in the projection layer. That comment is not an official fix."
+    ],
+    "zhSteps": [
+      "退出 dsh。先把父会话目录（含 session.vN.jsonl.zstd 的那一层）复制到另一块盘。",
+      "不要给已经有目录记录的子代理再追加一条 subagent/catalog。报告里的错误是 duplicate catalog child 和 duplicate catalog child name。",
+      "会话已经打不开时，把复制出去的日志放回去。不要让 agent 改这份日志。",
+      "version 0 的子代理保持没有名字，是原帖描述的可打开状态。有评论建议在投影层派生名字，那不是官方修复。"
+    ],
+    "manual": "The original report, from 0.2.1-rc.2 to 0.2.2-rc.2 on Windows 11 with Node 24.22.1, described an offline rewrite of each version-0 row at the same seq. The author called that log surgery ordinary users should not have to do.",
+    "zhManual": "原帖是从 0.2.1-rc.2 升到 0.2.2-rc.2，Windows 11，Node 24.22.1。作者在同一 seq 上离线改写 version 0 行，并写明这是普通用户不该被迫做的日志手术。",
+    "links": [
+      [
+        "/answers/back-up-dsh-home-by-hand",
+        "Back up the home by hand"
+      ],
+      [
+        "/answers/session-logs-are-zstd",
+        "Session files are zstd"
+      ]
+    ]
+  },
+  {
+    "slug": "termux-every-prompt-fails",
+    "manualFirst": true,
+    "discussion": "https://github.com/deepseek-ai/deepseek-harness/discussions/13241",
+    "title": "Every prompt fails on Termux — UndoHaven",
+    "zh": "Termux 上每条提问都失败 — 后悔药 UndoHaven",
+    "h1": "Termux on 0.2.2-rc.2: prompts fail while writing the session log",
+    "zhH1": "Termux 上的 0.2.2-rc.2：写会话日志时提问失败",
+    "description": "A Termux report on 0.2.2-rc.2 saw rename is not defined, then EACCES from link(). Copy the home before any local edit. rc.3 still published link() with no rename fallback as of 2026-11-13.",
+    "zhDescription": "Termux 上 0.2.2-rc.2 的报告先是 rename is not defined，改成 link() 后又是 EACCES。改已安装文件之前先复制家目录。截至 2026-11-13，rc.3 仍只调用 link()。",
+    "command": "npx undohaven init",
+    "body": "Discussion #13241 is a Termux report for @deepseek-ai/dsh@0.2.2-rc.2, profile dsh-tui, Android 13, Node v26.13.1. The TUI started, and any prompt failed immediately. The reporter first saw turn error · rename is not defined in an installed copy whose materializePosix() called an unimported rename. After changing that call to link(), the same device returned EACCES: permission denied, link. On that device, rename in the same directory succeeded. A check of the official npm tarballs for 0.2.2-rc.2 and 0.2.2-rc.3 on 2026-11-13 found await link() and no rename import, so the ReferenceError may not match those published files. Tag dsh-v0.2.2-rc.3 still had no rename fallback. No older published version was shown to make Termux prompts work without a local edit.",
+    "zhBody": "讨论 #13241 是 Termux 上 @deepseek-ai/dsh@0.2.2-rc.2 的报告，profile 为 dsh-tui，Android 13，Node v26.13.1。TUI 能启动，任意提问立刻失败。作者先在已安装副本里看到 turn error · rename is not defined，materializePosix() 调用了未导入的 rename。改成 link() 之后，同一台设备返回 EACCES: permission denied, link。同目录的 rename 在那台设备上成功。2026-11-13 核对官方 npm 上的 0.2.2-rc.2 和 0.2.2-rc.3，里面是 await link()，没有导入 rename，所以这个 ReferenceError 未必对得上当时发布的文件。标签 dsh-v0.2.2-rc.3 仍然没有 rename 回退。讨论没有给出一个不改本地文件就能在 Termux 上提问的旧版本。",
+    "steps": [
+      "Quit dsh. echo \"$HOME\" and echo \"$DSH_HOME\". The source has no Termux-specific home. The default is \"$HOME/.dsh\".",
+      "Copy that directory aside before another prompt and before any edit under node_modules. A failed new session often contains session.lock and no log.",
+      "Do not treat a local patch of the installed package as a lasting fix. The next install overwrites it. The thread does not name a published version that avoids the hard-link failure.",
+      "find on \"*.jsonl\" misses the default file session.v4.jsonl.zstd."
+    ],
+    "zhSteps": [
+      "退出 dsh。看 echo \"$HOME\" 和 echo \"$DSH_HOME\"。源码没有 Termux 专用家目录，默认是 \"$HOME/.dsh\"。",
+      "再提问、或改 node_modules 之前，先把这个目录复制出去。失败的新会话里常常只有 session.lock，没有日志。",
+      "改已安装包不是持久修复，下次安装会盖掉。讨论没有指出哪个已发布版本能避开硬链接失败。",
+      "按 \"*.jsonl\" 去 find 会漏掉默认文件 session.v4.jsonl.zstd。"
+    ],
+    "manual": "The absolute path under /data/data/com.termux depends on that device's HOME. It is not hard-coded.",
+    "zhManual": "/data/data/com.termux 下的绝对路径取决于这台设备的 HOME，源码没有写死。",
+    "links": [
+      [
+        "/answers/back-up-dsh-home-by-hand",
+        "Back up the home by hand"
+      ],
+      [
+        "/answers/session-logs-are-zstd",
+        "Session files are zstd"
+      ]
+    ]
+  },
+  {
+    "slug": "workspace-controller-unavailable",
+    "manualFirst": true,
+    "discussion": "https://github.com/deepseek-ai/deepseek-harness/discussions/13083",
+    "title": "workspaceController unavailable after rc.2 — UndoHaven",
+    "zh": "rc.2 之后 workspaceController 不可用 — 后悔药 UndoHaven",
+    "h1": "New session fails: workspaceController is unavailable",
+    "zhH1": "新建会话失败：workspaceController 不可用",
+    "description": "After 0.2.2-rc.2, discussion #13083 records workspace create failed because workspaceController is unavailable. Copy the home first. An empty sidebar does not prove the session files are gone.",
+    "zhDescription": "0.2.2-rc.2 之后，讨论 #13083 记录 workspace create failed，因为 workspaceController 不可用。先复制家目录。侧栏是空的，不代表会话文件已经没了。",
+    "command": "npx undohaven init",
+    "body": "Discussion #13083, after an update to 0.2.2-rc.2, says a new session fails and older sessions disappear from the list when you switch. A comment quotes: workspace create failed: gateway/service-unavailable: typert gateway: workspace/create: active Service \"workspaceController\" is unavailable. Another comment suggested setting the default preset to the standard one and restarting; sessions whose preset cannot be found stay hidden. The original poster replied that the preset change still failed and the page kept refreshing. Discussion #13148 is a separate screenshot-only report of lost history and a failed new workspace after the same update; the image was not transcribed. In tag dsh-v0.2.2-rc.3 the base bundle still mounts id storage-domain. These threads do not show that row turned off.",
+    "zhBody": "讨论 #13083 是更新到 0.2.2-rc.2 之后，新建会话失败，切换时旧会话从列表里消失。一条评论引用：workspace create failed: gateway/service-unavailable: typert gateway: workspace/create: active Service \"workspaceController\" is unavailable。另一条评论建议把默认预设改成标准再重启，找不到预设的历史会话会暂时隐藏。楼主回复说改预设仍然失败，页面还在反复刷新。讨论 #13148 是同一轮更新后的另一篇，正文只有截图，写丢失历史和新建工作区失败，截图内容没有转写。标签 dsh-v0.2.2-rc.3 的 base 组合包仍然挂载 id 为 storage-domain 的行。这两篇讨论没有显示这一行被关掉。",
+    "steps": [
+      "Quit dsh and the desktop app so they stop writing. Copy $DSH_HOME and, if you use it, $DSH_AGENTS_HOME to another folder before you click around.",
+      "Look under $DSH_HOME/sessions. An empty sidebar can hide logs that are still on disk. Do not delete that directory to \"clear\" the error.",
+      "The preset suggestion is a comment, not an accepted answer, and the original poster said it did not work. Try it only after the copy.",
+      "If you have an archive from before this upgrade, move the current home aside and unpack that archive, then install the version that wrote it."
+    ],
+    "zhSteps": [
+      "退出 dsh 和桌面端，避免继续写盘。先把 $DSH_HOME 以及在用的 $DSH_AGENTS_HOME 复制到别处。",
+      "看 $DSH_HOME/sessions。侧栏是空的，日志仍可能在磁盘上。不要为了清错误而删掉这个目录。",
+      "改预设是评论，不是被采纳的答复，楼主说没有生效。先复制，再试。",
+      "如果有升级前的归档，把当前家目录挪走再解包，然后安装写出那份归档的版本。"
+    ],
+    "manual": "There is no verified flag that restarts workspaceController. The registry file, when the workspace domain is in use, is $DSH_HOME/storages/workspace.json.",
+    "zhManual": "没有核对到能重新拉起 workspaceController 的参数。工作区领域在用时，登记文件是 $DSH_HOME/storages/workspace.json。",
+    "links": [
+      [
+        "/answers/rc2-workspace-disappeared",
+        "Workspace looks gone"
+      ],
+      [
+        "/answers/back-up-dsh-home-by-hand",
+        "Back up the home by hand"
+      ],
+      [
+        "/answers/install-a-specific-dsh-version",
+        "Install a specific version"
+      ]
+    ]
+  },
+  {
+    "slug": "dsh-home-overwritten-after-long-task",
+    "manualFirst": true,
+    "discussion": "https://github.com/deepseek-ai/deepseek-harness/discussions/13174",
+    "title": "The dsh home was overwritten after a long task — UndoHaven",
+    "zh": "长任务之后 dsh 家目录被冲掉 — 后悔药 UndoHaven",
+    "h1": "After a long task the .dsh directory is damaged",
+    "zhH1": "长任务之后 .dsh 目录损坏了",
+    "description": "Discussion #13174 reports the harness home being flushed during long tasks, with sessions corrupted after restart. Stop, and copy what is left before any repair attempt.",
+    "zhDescription": "讨论 #13174 报告长任务期间 harness 家目录被冲刷，重启后会话损坏。先停，把还在的文件复制出去，再考虑修复。",
+    "command": "npx undohaven init",
+    "body": "Discussion #13174 says the harness directory (.dsh) can be flushed during a long task, so the data underneath is lost or damaged. The report: after several longer tasks an error appeared, and after restart the earlier conversations were corrupted. Asking the agent to repair them did not help. A file-recovery pass brought back roughly 70 to 80 percent. The post attaches host crash logs and does not name a supported session-repair command.",
+    "zhBody": "讨论 #13174 说 harness 目录（.dsh）会在长任务期间被冲刷，底层信息丢失或损坏。原帖：几次较长任务后突然报错，重启后之前的对话损坏。让 AI 自己修基本没用。做过一次数据恢复，大约找回百分之 70 到 80。帖子附了宿主崩溃日志，没有给出受支持的会话修复命令。",
+    "steps": [
+      "Quit dsh immediately. Do not start another task, and do not ask the agent to repair the home.",
+      "Copy the remaining $DSH_HOME, default ~/.dsh, to another disk before anything else writes to it. Include $DSH_AGENTS_HOME if you set it.",
+      "If you already have an archive from before the long task, move the damaged home aside and unpack that archive. Do not unpack it on top of the damaged tree.",
+      "There is no verified dsh command that rebuilds a corrupted session log. A partial file-recovery copy is still a copy: keep it separate from the live home."
+    ],
+    "zhSteps": [
+      "立刻退出 dsh。不要再开任务，也不要让 agent 修这个家目录。",
+      "在别的写入发生前，把剩下的 $DSH_HOME（默认 ~/.dsh）复制到另一块盘。如果设置了 $DSH_AGENTS_HOME，一起复制。",
+      "已经有长任务之前的归档时，先把损坏的家目录挪走，再解包。不要解到损坏的目录上面。",
+      "没有核对到能重建损坏会话日志的 dsh 命令。数据恢复得到的副本要和正在使用的家目录分开存放。"
+    ],
+    "manual": "A snapshot or tar taken after the flush only preserves the damaged tree. The useful copy is the one made before the long task.",
+    "zhManual": "冲刷之后才做的快照或 tar 只保存损坏后的树。有用的是长任务之前的那一份。",
+    "links": [
+      [
+        "/answers/back-up-dsh-home-by-hand",
+        "Back up the home by hand"
+      ],
+      [
+        "/answers/session-logs-are-zstd",
+        "Session files are zstd"
+      ]
+    ]
+  },
+  {
+    "slug": "workspace-moved-to-another-drive",
+    "manualFirst": true,
+    "discussion": "https://github.com/deepseek-ai/deepseek-harness/discussions/12812",
+    "title": "Workspace moved to another drive will not open — UndoHaven",
+    "zh": "工作区被搬到另一块盘后打不开 — 后悔药 UndoHaven",
+    "h1": "The agent moved the workspace to another drive and it will not open",
+    "zhH1": "agent 把工作区搬到另一块盘之后打不开",
+    "description": "Discussion #12812: after an agent moved the workspace to another drive, the app would not start normally. Move the current home aside, then put the project back at the path the registry still names.",
+    "zhDescription": "讨论 #12812：agent 把工作区搬到另一块盘之后，程序无法正常使用。先把当前家目录挪走，再把项目放回登记里仍写着的路径。",
+    "command": "npx undohaven init",
+    "body": "Discussion #12812 says the author asked an agent to move the workspace onto drive D. After a restart the app could not be used normally. A comment said using the system drive as the workspace also errored for that reader, and that their window still opened, so it is not the same failure. No reply names a flag that retargets a workspace.",
+    "zhBody": "讨论 #12812 说作者让 AI 把工作区搬到 D 盘，重启后无法正常使用。一条评论说把系统盘当作工作目录也会报错，但那个窗口仍然能打开，所以不是同一种故障。没有回复给出能改工作区目标路径的参数。",
+    "steps": [
+      "Quit dsh. Copy $DSH_HOME aside. The workspace registry, when that domain is in use, is $DSH_HOME/storages/workspace.json.",
+      "Read the paths in that file. If the project directory is on the other drive and the registry still names the old path, move the project directory back to the old path. Do not ask the agent to move it again.",
+      "If you no longer know the old path, unpack a backup taken before the move, with the current home moved aside first.",
+      "A comment is not a fix procedure. Do not point the workspace at a drive root just to test."
+    ],
+    "zhSteps": [
+      "退出 dsh，先复制 $DSH_HOME。工作区领域在用时，登记文件是 $DSH_HOME/storages/workspace.json。",
+      "看里面的路径。项目已经在另一块盘上、登记仍是旧路径时，把项目目录移回旧路径。不要再让 agent 搬一次。",
+      "已经不记得旧路径时，先把当前家目录挪走，再解包搬家之前的备份。",
+      "评论不是修复步骤。不要为了试一下就把工作区指到盘符根目录。"
+    ],
+    "manual": "UndoHaven does not rewrite absolute paths inside a restored home. A snapshot from before the move is the copy that still matches the old path.",
+    "zhManual": "UndoHaven 不会改写恢复出来的家目录里的绝对路径。搬家之前的快照才是和旧路径对得上的那一份。",
+    "links": [
+      [
+        "/answers/back-up-dsh-home-by-hand",
+        "Back up the home by hand"
+      ],
+      [
+        "/answers/where-dsh-stores-data",
+        "Where the files live"
+      ]
+    ]
+  },
+  {
+    "slug": "install-a-specific-dsh-version",
+    "manualFirst": true,
+    "title": "Install or roll back a specific dsh version — UndoHaven",
+    "zh": "安装或回退到指定的 dsh 版本 — 后悔药 UndoHaven",
+    "h1": "Install or roll back a specific dsh version",
+    "zhH1": "安装或回退到指定的 dsh 版本",
+    "description": "On 2026-11-15 the npm latest tag was 0.2.2-rc.1 and next was 0.2.2-rc.3. Installing without a version stays on latest. Back up the home, then install the version that wrote your logs.",
+    "zhDescription": "2026-11-15 查询 npm，latest 是 0.2.2-rc.1，next 是 0.2.2-rc.3。不写版本号会停在 latest。先备份家目录，再安装写出当前日志的那个版本。",
+    "command": "npm view @deepseek-ai/dsh dist-tags",
+    "body": "The package name is @deepseek-ai/dsh. Checked on the public npm registry on 2026-11-15: latest was 0.2.2-rc.1, next was 0.2.2-rc.3, and alpha was 0.2.2-alpha.3. npm i -g @deepseek-ai/dsh with no version follows latest, so it does not install rc.3. Tags move. Run npm view the day you install. A build refuses a session log newer than it knows. Rolling the package back without restoring the home from before that upgrade can leave the current logs unreadable.",
+    "zhBody": "包名是 @deepseek-ai/dsh。2026-11-15 在公开 npm 源上核对：latest 是 0.2.2-rc.1，next 是 0.2.2-rc.3，alpha 是 0.2.2-alpha.3。npm i -g @deepseek-ai/dsh 不写版本号会跟随 latest，不会装上 rc.3。标签会变，安装当天再运行 npm view。程序会拒绝比自己更新的会话日志。只回退安装包、不恢复升级前的家目录，当前日志可能打不开。",
+    "steps": [
+      "Quit dsh and the desktop app. Run dsh --version and write the number down. Copy the home with the hand backup before you change packages.",
+      "See the tags: npm view @deepseek-ai/dsh dist-tags. Install one version: npm i -g @deepseek-ai/dsh@0.2.2-rc.1. Replace the version with the one you wrote down.",
+      "If a mirror is behind, add --registry=https://registry.npmjs.org. Confirm with dsh --version before you start the app.",
+      "If the older build will not open the current home, move that home aside and unpack the archive taken before the upgrade. Do not copy a newer session.vN.jsonl.zstd onto a build that does not know that generation."
+    ],
+    "zhSteps": [
+      "退出 dsh 和桌面端。运行 dsh --version 并把版本号记下来。改包之前按手工备份把家目录复制出去。",
+      "看标签：npm view @deepseek-ai/dsh dist-tags。安装指定版本：npm i -g @deepseek-ai/dsh@0.2.2-rc.1。把版本号换成你记下的那个。",
+      "镜像还没同步时加上 --registry=https://registry.npmjs.org。启动前用 dsh --version 确认。",
+      "旧程序打不开当前家目录时，先把这个家目录挪走，再解包升级前的归档。不要把更新的 session.vN.jsonl.zstd 拷到还不认识这一代格式的程序上。"
+    ],
+    "manual": "No dsh upgrade or dsh uninstall flag was found in the 0.2.2-rc.1 launcher. Use the same npm or pnpm command that installed the package.",
+    "zhManual": "在 0.2.2-rc.1 的启动器里没有找到 dsh upgrade 或 dsh uninstall。用当初安装它的 npm 或 pnpm。",
+    "links": [
+      [
+        "/answers/back-up-dsh-home-by-hand",
+        "Back up the home by hand"
+      ],
+      [
+        "/answers/downgrade-dsh-after-upgrade",
+        "Downgrade after an upgrade"
+      ]
+    ]
+  },
+  {
+    "slug": "back-up-dsh-home-by-hand",
+    "manualFirst": true,
+    "title": "Back up the dsh home by hand — UndoHaven",
+    "zh": "手工备份 dsh 家目录 — 后悔药 UndoHaven",
+    "h1": "Where DSH_HOME and DSH_AGENTS_HOME live, and how to copy them",
+    "zhH1": "DSH_HOME 和 DSH_AGENTS_HOME 在哪，怎样手工复制",
+    "description": "DSH_HOME defaults to ~/.dsh and DSH_AGENTS_HOME to ~/.agents, from the home directory, not from XDG or %APPDATA%. Quit dsh, then tar those two directories and leave credentials out.",
+    "zhDescription": "DSH_HOME 默认是 ~/.dsh，DSH_AGENTS_HOME 默认是 ~/.agents，都从用户主目录拼出来，不用 XDG 或 %APPDATA%。先退出 dsh，再打包这两个目录，并排除凭据。",
+    "command": "npx undohaven init",
+    "body": "dsh resolves two roots with os.homedir(). DSH_HOME defaults to ~/.dsh. DSH_AGENTS_HOME defaults to ~/.agents. An empty or blank variable counts as unset, so the root does not become the current directory. On Windows the usual path is %USERPROFILE%\\.dsh, and the desktop notes say this is not the Electron folder under %APPDATA%. Termux uses the same rule: echo \"$HOME\" on that device. The desktop shell settings file is separate and is not the session store.",
+    "zhBody": "dsh 用 os.homedir() 解析两个根。DSH_HOME 默认 ~/.dsh，DSH_AGENTS_HOME 默认 ~/.agents。空字符串或只有空白的环境变量算未设置，不会把根目录变成当前工作目录。Windows 上常见是 %USERPROFILE%\\.dsh，桌面端说明写明它不是 %APPDATA% 下的 Electron 目录。Termux 用同一规则，以那台设备上的 echo \"$HOME\" 为准。桌面端壳层设置是另一份文件，不是会话库。",
+    "steps": [
+      "Quit dsh, dsh web, and the desktop app. Then: ls -ld \"${DSH_HOME:-$HOME/.dsh}\" \"${DSH_AGENTS_HOME:-$HOME/.agents}\".",
+      "From the home directory, tar those two names and exclude cache, logs, storages/session_projcache, profiles/*/node_modules, .credentials.yaml, .env, and session.lock. If DSH_HOME is not ~/.dsh, pack the real directory instead of the name .dsh.",
+      "On Windows 10 or later, tar exists, but this exclude list was not run on Windows here. Keep the archive private.",
+      "Sessions are $DSH_HOME/sessions, as session.vN.jsonl.zstd. Profile config is $DSH_HOME/profiles/<name>/cordis.patch.yml. Shared skills are under $DSH_AGENTS_HOME."
+    ],
+    "zhSteps": [
+      "退出 dsh、dsh web 和桌面端。然后：ls -ld \"${DSH_HOME:-$HOME/.dsh}\" \"${DSH_AGENTS_HOME:-$HOME/.agents}\"。",
+      "在用户主目录打包这两个名字，并排除 cache、logs、storages/session_projcache、profiles/*/node_modules、.credentials.yaml、.env 和 session.lock。如果 DSH_HOME 不是 ~/.dsh，打包真实目录，不要照抄 .dsh 这个名字。",
+      "Windows 10 及以后一般自带 tar，但这组排除项没有在 Windows 上跑过。归档要只给自己看。",
+      "会话在 $DSH_HOME/sessions，文件是 session.vN.jsonl.zstd。profile 配置在 $DSH_HOME/profiles/<name>/cordis.patch.yml。共享 skill 在 $DSH_AGENTS_HOME。"
+    ],
+    "manual": "No official backup command was found in the sources checked through tag dsh-v0.2.2-rc.3. The tar line is assembled from those paths. Uninstalling the desktop app does not delete ~/.dsh.",
+    "zhManual": "核到标签 dsh-v0.2.2-rc.3 的源码里没有看到官方备份命令。上面的 tar 是按这些路径拼的。卸载桌面端不会删除 ~/.dsh。",
+    "links": [
+      [
+        "/answers/credentials-yaml-backup-risk",
+        "Why credentials stay out"
+      ],
+      [
+        "/answers/where-dsh-stores-data",
+        "Where the files live"
+      ],
+      [
+        "/answers/session-logs-are-zstd",
+        "Session files are zstd"
+      ]
+    ]
+  },
+  {
+    "slug": "move-dsh-home-to-a-new-machine",
+    "manualFirst": true,
+    "title": "Move a dsh home to a new machine by hand — UndoHaven",
+    "zh": "手工把 dsh 家目录搬到新机器 — 后悔药 UndoHaven",
+    "h1": "Move dsh to a new machine without mixing the two homes",
+    "zhH1": "把 dsh 搬到新机器，又不要把两份家目录混在一起",
+    "description": "Quit dsh, tar DSH_HOME and DSH_AGENTS_HOME, install the same version on the new machine, move any fresh home aside, then unpack. Check that workspace paths exist there.",
+    "zhDescription": "退出 dsh，打包 DSH_HOME 和 DSH_AGENTS_HOME，在新机器上安装同一版本，把新产生的家目录挪走再解包。然后检查工作区路径在这台机器上是否存在。",
+    "command": "npx undohaven init",
+    "body": "A hand move is the archive from the backup page, unpacked on the other machine. Install the same @deepseek-ai/dsh version that wrote the archive. A newer log opened by an older build is refused. Paths inside storages/workspace.json are absolute paths from the old machine.",
+    "zhBody": "手工搬家就是备份页里的那份归档，在另一台机器上解包。安装写出这份归档的同一个 @deepseek-ai/dsh 版本。旧程序会拒绝更新的日志。storages/workspace.json 里的路径是旧机器上的绝对路径。",
+    "steps": [
+      "On the old machine, quit dsh and make the hand archive. Carry the archive yourself. It is a private copy of the home.",
+      "On the new machine, install that same version, then move a freshly created home aside: mv \"${DSH_HOME:-$HOME/.dsh}\" \"$HOME/dsh-home-fresh\". Unpack with tar into the home directory, not into the fresh directory.",
+      "Open $DSH_HOME/storages/workspace.json and see whether each recorded directory exists here. If it does not, put the project at that path. Do not ask an agent to invent a new location before this check.",
+      "If node_modules were excluded, reinstall from the profile lockfile after pnpm is available. That reinstall command was not run in this check."
+    ],
+    "zhSteps": [
+      "在旧机器上退出 dsh，按手工备份做出归档。自己带走这份归档。它是家目录的私有副本。",
+      "在新机器上安装同一版本，再把刚生成的家目录挪走：mv \"${DSH_HOME:-$HOME/.dsh}\" \"$HOME/dsh-home-fresh\"。用 tar 解到用户主目录，不要解进刚生成的目录。",
+      "打开 $DSH_HOME/storages/workspace.json，看每个记录的目录在这台机器上是否存在。不存在就把项目放到那个路径。在核对之前，不要让 agent 另找一个位置。",
+      "如果排除了 node_modules，在有 pnpm 之后按 profile 的锁文件重装。这条重装命令没有在本次核对里实跑。"
+    ],
+    "manual": "A restored tree keeps the old absolute paths. UndoHaven does not rewrite them either. Machine migration in UndoHaven is a Pro feature and still needs the passphrase you chose.",
+    "zhManual": "解出来的目录仍是旧的绝对路径。UndoHaven 也不会改写它们。UndoHaven 的换机器是专业版功能，并且要用你自己设的口令。",
+    "links": [
+      [
+        "/answers/back-up-dsh-home-by-hand",
+        "Back up the home by hand"
+      ],
+      [
+        "/answers/install-a-specific-dsh-version",
+        "Install a specific version"
+      ],
+      [
+        "/answers/move-dsh-to-new-computer",
+        "UndoHaven machine move"
+      ]
+    ]
+  },
+  {
+    "slug": "credentials-yaml-backup-risk",
+    "manualFirst": true,
+    "title": "Why backing up .credentials.yaml is a risk — UndoHaven",
+    "zh": "为什么把 .credentials.yaml 打进备份有风险 — 后悔药 UndoHaven",
+    "h1": "Why a backup of .credentials.yaml copies your API keys",
+    "zhH1": "为什么备份 .credentials.yaml 等于再复制一份 API 密钥",
+    "description": "$DSH_HOME/.credentials.yaml stores API keys in YAML. A tar that includes it is a second plaintext copy. Leave it out unless you can keep the archive private, and do not upload that archive.",
+    "zhDescription": "$DSH_HOME/.credentials.yaml 用 YAML 保存 API 密钥。打进 tar 就是第二份明文。除非归档能只留给自己，否则不要带上它，也不要上传那份归档。",
+    "command": "npx undohaven init",
+    "body": "Saved credentials are read from $DSH_HOME/.credentials.yaml first, then the process environment, then a project .env, then $DSH_HOME/.env. The file is YAML. The docs say it should be readable only by the current user. The agent runs as that same user, so the file mode does not hide the keys from the agent. Putting the file in an archive copies the keys in the clear.",
+    "zhBody": "已保存的凭据先读 $DSH_HOME/.credentials.yaml，然后是进程环境，然后是项目里的 .env，最后是 $DSH_HOME/.env。文件是 YAML。文档要求它只对当前用户可读。agent 以同一用户身份运行，所以文件权限拦不住 agent。把这个文件放进归档，就是把密钥再复制一份明文。",
+    "steps": [
+      "Quit dsh. When you tar the home, keep the excludes for .dsh/.credentials.yaml and .dsh/.env. A project .env outside the home is not in that tar, but the credential lookup will still read it.",
+      "If you remove those excludes so you do not have to type keys again, chmod the archive so only you can read it. Do not send it through chat or a shared drive.",
+      "To restore keys later, copy only .credentials.yaml out of the home you moved aside, and check the mode again. Do not drop the whole damaged tree back on top.",
+      "The desktop settings JSON under %APPDATA% or ~/Library/Application Support is not this file and does not hold the session logs."
+    ],
+    "zhSteps": [
+      "退出 dsh。打包家目录时保留对 .dsh/.credentials.yaml 和 .dsh/.env 的排除。家目录以外的项目 .env 不在这个 tar 里，但凭据查找仍会读它。",
+      "如果为了不用重填密钥而去掉这两行排除，把归档权限改成只有自己可读。不要发到聊天或共享盘。",
+      "以后要恢复密钥时，只从挪走的家目录里拷回 .credentials.yaml，并再检查权限。不要把整棵损坏的目录盖回去。",
+      "桌面端在 %APPDATA% 或 ~/Library/Application Support 下的设置 JSON 不是这个文件，也不含会话日志。"
+    ],
+    "manual": "UndoHaven leaves .credentials.yaml and .env out of a snapshot unless you pass --include-credentials. That option is a Pro feature. The default local snapshot does not upload the home.",
+    "zhManual": "除非加上 --include-credentials，UndoHaven 的快照不包含 .credentials.yaml 和 .env。那是专业版选项。默认的本地快照不会上传家目录。",
+    "links": [
+      [
+        "/answers/back-up-dsh-home-by-hand",
+        "Back up the home by hand"
+      ],
+      [
+        "/answers/what-can-undohaven-see",
+        "What UndoHaven can see"
+      ],
+      [
+        "/encryption",
+        "Encryption"
+      ]
+    ]
+  },
+  {
+    "slug": "session-logs-are-zstd",
+    "manualFirst": true,
+    "discussion": "https://github.com/deepseek-ai/deepseek-harness/discussions/13241#discussioncomment-19601433",
+    "title": "dsh session logs are .jsonl.zstd, not .jsonl — UndoHaven",
+    "zh": "dsh 会话日志是 .jsonl.zstd，不是 .jsonl — 后悔药 UndoHaven",
+    "h1": "A search for .jsonl finds nothing because the log is zstd",
+    "zhH1": "搜 .jsonl 找不到，是因为日志是 zstd",
+    "description": "The current session format is v4. The default file is session.vN.jsonl.zstd under $DSH_HOME/sessions. session.lock is a lease, not the log. Copy the session directory, not a loose jsonl.",
+    "zhDescription": "当前会话格式是 v4。默认文件是 $DSH_HOME/sessions 下的 session.vN.jsonl.zstd。session.lock 是租约，不是日志。要复制的是会话目录，不是单独一个 jsonl。",
+    "command": "npx undohaven init",
+    "body": "The stock profile stores sessions at $DSH_HOME/sessions. The layout is a directory for the working directory, then a directory per session id, then the log. Format v0 is session.jsonl. Later generations are session.vN.jsonl. Compression defaults to zstd, so the file you want is session.vN.jsonl.zstd. The logical format current in the catalog checked for 0.2.2-rc.3 is v4. A comment on discussion #13241 notes that find for *.jsonl returns nothing while session.v4.jsonl.zstd is present. The bytes are concatenated zstd frames, not plain text.",
+    "zhBody": "默认 profile 把会话放在 $DSH_HOME/sessions。布局是工作目录一层、会话 id 一层、然后是日志。v0 是 session.jsonl，之后是 session.vN.jsonl。压缩默认是 zstd，所以要找的文件是 session.vN.jsonl.zstd。对照 0.2.2-rc.3 时，目录里的当前逻辑格式是 v4。讨论 #13241 的评论写明：按 *.jsonl 去 find 会空手而归，同时 session.v4.jsonl.zstd 是存在的。内容是拼接的 zstd 帧，不是普通文本。",
+    "steps": [
+      "Quit dsh so it is not holding the write lease. Search for session.v4.jsonl.zstd, or session.vN.jsonl.zstd, under ${DSH_HOME:-$HOME/.dsh}/sessions.",
+      "Copy the session directory, including the generation file. session.lock is a POSIX lease file. On Windows the lock is a named semaphore, not that file. You can leave session.lock out of a backup.",
+      "Do not decompress the log next to the original. A loose .jsonl beside the zstd file is a different failure, covered on the jsonl mismatch page.",
+      "A truncated last frame can be dropped by a careful reader. Do not open the zstd file in an editor and save it."
+    ],
+    "zhSteps": [
+      "退出 dsh，避免它还占着写租约。在 ${DSH_HOME:-$HOME/.dsh}/sessions 下找 session.v4.jsonl.zstd，或 session.vN.jsonl.zstd。",
+      "复制整个会话目录，包括世代文件。session.lock 在 POSIX 上是租约文件。Windows 用的是路径派生的命名信号量，不是这个文件。备份时可以不带 session.lock。",
+      "不要把解压结果放在原文件旁边。旁边再留一个 .jsonl 是另一种故障，见 jsonl 不一致那一页。",
+      "截断的最后一帧可以被谨慎的读取丢掉。不要用编辑器打开 zstd 文件再保存。"
+    ],
+    "manual": "If the only file in a new session directory is session.lock, the log was never published. Copying that directory does not recover a conversation that was not written.",
+    "zhManual": "新会话目录里如果只有 session.lock，日志就没有写成功。复制这个目录也找不回没有写下的对话。",
+    "links": [
+      [
+        "/answers/jsonl-zstd-mismatch",
+        "jsonl next to zstd"
+      ],
+      [
+        "/answers/where-dsh-stores-data",
+        "Where the files live"
+      ],
+      [
+        "/answers/back-up-dsh-home-by-hand",
+        "Back up the home by hand"
+      ]
+    ]
+  },
+  {
+    "slug": "move-dsh-home-to-another-drive",
+    "manualFirst": true,
+    "title": "Move the dsh home to another drive — UndoHaven",
+    "zh": "把 dsh 家目录搬到另一块盘 — 后悔药 UndoHaven",
+    "h1": "Move the .dsh directory to another drive",
+    "zhH1": "把 .dsh 家目录搬到另一块盘",
+    "description": "dsh resolves the home from an explicit helper argument, then DSH_HOME, then ~/.dsh. Moving the folder without setting DSH_HOME leaves the process on the old path. A dshHome row in the patch is ignored.",
+    "zhDescription": "dsh 先看显式参数，再看 DSH_HOME，最后才是 ~/.dsh。只把文件夹搬走、不设置 DSH_HOME，进程仍会去旧路径。补丁里的 dshHome 行会被忽略。",
+    "command": "npx undohaven init",
+    "body": "Under 0.2.2-rc.3, @deepseek-ai/dsh-home-paths resolves the data root as an explicit helper argument, then the DSH_HOME environment variable, then ~/.dsh. A blank DSH_HOME is ignored. Moving C:\\Users\\you\\.dsh to E:\\dsh without setting DSH_HOME leaves dsh looking at the old default, so the workspace list is empty. The published docs homepage checked on 2026-11-16 did not spell out this move. Stray dshHome and agentsHome keys in a patch row are ignored by dsh-agent-instructions.",
+    "zhBody": "在 0.2.2-rc.3，@deepseek-ai/dsh-home-paths 按这个顺序找数据根：调用时传入的路径、环境变量 DSH_HOME、然后是 ~/.dsh。空白的 DSH_HOME 当作没设置。把 C:\\Users\\you\\.dsh 搬到 E:\\dsh 却不设置 DSH_HOME，dsh 仍去旧的默认位置，工作区列表就是空的。2026-11-16 查看的文档站首页没有写出这次搬家。dsh-agent-instructions 会忽略补丁行里多余的 dshHome 和 agentsHome。",
+    "steps": [
+      "Quit dsh and the desktop app before you move the folder.",
+      "Move the directory, then set DSH_HOME to the new absolute path in the environment of the process that starts dsh. On Windows that is the path on E:. How the desktop app inherits environment variables was not verified.",
+      "Do not add a dshHome key to cordis.patch.yml. That row key is ignored.",
+      "The workspace registry is $DSH_HOME/storages/workspace.json. It records project directories. If those projects did not move, the paths can still match. If a recorded directory is gone, put the project back or restore a copy taken before the move. No retarget command was found."
+    ],
+    "zhSteps": [
+      "先退出 dsh 和桌面端，再移动文件夹。",
+      "搬走之后，在启动 dsh 的那个进程的环境里把 DSH_HOME 设成新的绝对路径。Windows 上就是 E: 上的路径。桌面端是否继承这个环境变量，没有核实。",
+      "不要在 cordis.patch.yml 里加 dshHome。那个键会被忽略。",
+      "工作区登记是 $DSH_HOME/storages/workspace.json，里面是项目目录。项目没搬的话，路径仍可能对得上。登记的目录已经不在时，把项目放回去，或恢复搬家前的副本。没有找到改目标路径的命令。"
+    ],
+    "manual": "DSH_AGENTS_HOME is a separate root, default ~/.agents. Moving only .dsh does not move it. A snapshot taken before the move can be restored if the new location will not open.",
+    "zhManual": "DSH_AGENTS_HOME 是另一个根，默认 ~/.agents。只搬 .dsh 不会带走它。新位置打不开时，可以恢复搬家前的快照。",
+    "links": [
+      [
+        "/answers/back-up-dsh-home-by-hand",
+        "Back up the home by hand"
+      ],
+      [
+        "/answers/workspace-moved-to-another-drive",
+        "A project moved to another drive"
+      ]
+    ]
+  },
+  {
+    "slug": "deepseek-chat-limit-move-into-dsh",
+    "manualFirst": true,
+    "discussion": "https://github.com/deepseek-ai/deepseek-harness/discussions/13556",
+    "title": "DeepSeek chat hit its limit? Move long conversations into dsh — UndoHaven",
+    "zh": "DeepSeek 长对话不能续聊了？搬进 dsh 接着聊 — 后悔药 UndoHaven",
+    "h1": "DeepSeek chat hit its limit? Move long conversations into dsh",
+    "zhH1": "DeepSeek 长对话不能续聊了？搬进 dsh 接着聊",
+    "description": "Discussion #13556 reports that a long chat left for 7 days cannot be continued. The experimental importer in dsh 0.2.2-rc.3 can store an export as sessions. UndoHaven is an unofficial third-party, compatible with dsh.",
+    "zhDescription": "讨论 #13556 写的是长对话放 7 天就不能续聊。dsh 0.2.2-rc.3 的实验导入插件可以把导出的会话存成 Session。UndoHaven 是非官方第三方，兼容 dsh。",
+    "command": "npx undohaven init",
+    "body": "Discussion #13556, opened 2026-11-17, says a long chat that sits unused for 7 days can no longer be continued on the website, and the author asked for a paid plan. This page did not open the website to measure a 40,000-character box or the words \"usage limit reached\". On 2026-11-18 the package @deepseek-ai/dsh-deepseek-chat-import 0.2.2-rc.3 was run through importDeepseekChatExport with synthetic export_format_version 3 zip files. A single message of 40,000 characters, one of 200,000 characters, and one of 1,000,000 characters each became one session. A conversation of 401 turns (400 extra pairs after the first) became one session with 2,408 events. 1,005 tiny conversations wrote 1,000 sessions and omitted 5, which is the package default maxSessions. With maxEntryBytes set to 1,048,576, a conversation file that declared 2,000,408 uncompressed bytes was skipped and wrote no session. The package defaults that this run did not fill are maxUploadBytes 536,870,912 (512 MiB) and maxEntryBytes 268,435,456 (256 MiB). The whole archive is held in memory. A model request after import was not run.",
+    "zhBody": "讨论 #13556 开于 2026-11-17，说长对话放着 7 天没用就不能在网页上续聊，作者想要付费方案。这一页没有去网页上测量 4 万字输入框，也没有核对 “usage limit reached” 这句提示。2026-11-18 用 @deepseek-ai/dsh-deepseek-chat-import 0.2.2-rc.3 的 importDeepseekChatExport 跑了合成的 export_format_version 3 压缩包。4 万字符、20 万字符、100 万字符的单条消息各自写成一个 Session。401 轮（第一轮后再加 400 对）写成一个 Session，2408 个事件。1005 个很短的对话写成 1000 个 Session，剩下 5 个被略过，这是包里默认的 maxSessions。把 maxEntryBytes 设成 1048576 时，声明未压缩 2000408 字节的对话文件被跳过，没有写入 Session。这次没有填满的默认上限是 maxUploadBytes 536870912（512 MiB）和 maxEntryBytes 268435456（256 MiB）。整个压缩包留在内存里。导入之后没有向模型发过请求。",
+    "steps": [
+      "On chat.deepseek.com, export the chats and download the deepseek_data zip. The importer reads export_format_version 3. An extracted folder is not an input. This page did not download a live export.",
+      "In dsh 0.2.2-rc.3, open Plugins, More, experimental plugins, and turn on DeepSeek chat import. The bundle ships off. The package also documents a row id deepseek-chat-import. The upload button sits to the right of New session and is shown only to the owner. This run did not click that button.",
+      "Choose the zip and a workspace, then import. One import writes at most 1000 sessions by default, keeps the branch named by current_message_id, and drops other branches. Titles are limited to 80 UTF-8 bytes. Importing the same zip again is documented to write another copy; that second import was not run here.",
+      "Continuing a session uses the API key configured for that dsh profile, not the website login. Which desktop screen writes the key was not checked in this run."
+    ],
+    "zhSteps": [
+      "在 chat.deepseek.com 导出对话，下载 deepseek_data 压缩包。导入器只认 export_format_version 3。解压后的文件夹不能当输入。这一页没有下载真实导出文件。",
+      "在 dsh 0.2.2-rc.3 里打开插件、更多、实验插件，打开 DeepSeek chat import。这个包默认是关的。包里还写了配置行 id deepseek-chat-import。上传按钮在“新建会话”右边，只有 owner 能看见。这次没有点那个按钮。",
+      "选中压缩包和工作区再导入。默认一次最多写 1000 个 Session，只保留 current_message_id 指向的那一支，其它分支丢掉。标题最多 80 个 UTF-8 字节。文档说同一个压缩包再导一次会再写一份；第二次导入没有跑。",
+      "接着聊用的是这个 dsh profile 里配置的 API key，不是网站登录。桌面端哪一个界面写入这把 key，这次没有核对。"
+    ],
+    "manual": "After the sessions exist, undohaven snapshot stores an encrypted copy, and undohaven restore writes it back on another machine after dsh has quit. undohaven plugins snapshot records which plugins are installed and enabled, including this importer if it is turned on.",
+    "zhManual": "会话写好之后，undohaven snapshot 存一份加密副本，退出 dsh 后用 undohaven restore 写到另一台机器。undohaven plugins snapshot 记下装了哪些插件、哪些是开着的，包括这个导入插件如果已经打开。",
+    "links": [
+      [
+        "/answers/snapshot-before-dsh-upgrade",
+        "Snapshot before an upgrade"
+      ],
+      [
+        "/answers/move-dsh-home-to-a-new-machine",
+        "Move to a new machine"
+      ]
+    ]
+  },
+  {
+    "slug": "snapshot-before-dsh-upgrade",
+    "manualFirst": true,
+    "discussion": "https://github.com/deepseek-ai/deepseek-harness/discussions/13607",
+    "title": "Snapshot before you upgrade dsh — UndoHaven",
+    "zh": "升级 dsh 之前先做快照 — 后悔药 UndoHaven",
+    "h1": "Snapshot before you upgrade dsh",
+    "zhH1": "升级 dsh 之前先做快照",
+    "description": "Two reports from 2026-11-17: an in-place update from 0.2.2-rc.2 to 0.2.2-rc.3 removed plugins and sessions, and an old workspace would not open. Take a snapshot and a plugin-state snapshot first. Unofficial third-party, compatible with dsh.",
+    "zhDescription": "2026-11-17 有两则报告：从 0.2.2-rc.2 原地升到 0.2.2-rc.3 之后插件和会话没了，旧工作区也打不开。先做快照，并记下插件启用状态。非官方第三方，兼容 dsh。",
+    "command": "npx undohaven init",
+    "body": "Discussion #13607 says a desktop update from 0.2.2-rc.2 to 0.2.2-rc.3 replaced plugins and sessions, including the copy under the user .dsh directory. Discussion #13550 says the same in-place upgrade left an old workspace click with no response, and New session threw TypeError: ctx.agents.roots is not a function. Neither report has a fix in the thread. This page did not reproduce either desktop failure.",
+    "zhBody": "讨论 #13607 说桌面端从 0.2.2-rc.2 更新到 0.2.2-rc.3 之后，插件和会话被换掉了，用户目录下的 .dsh 也在内。讨论 #13550 说同一次覆盖升级之后，点旧工作区没有反应，新建会话抛出 TypeError: ctx.agents.roots is not a function。两条讨论里都没有修复说明。这一页没有复现这两次桌面端故障。",
+    "steps": [
+      "Quit dsh and the desktop app.",
+      "Run undohaven snapshot so the home has an encrypted copy from before the upgrade. Run undohaven plugins snapshot so the installed package specs and the enabled flags are recorded. That plugin snapshot is the one added for one-click updates that drop the enabled state.",
+      "Upgrade. If the new build will not open a workspace, quit it and run undohaven restore, then undohaven plugins restore. Those two desktop reports were not used as a test of restore.",
+      "Discussion #13550 is at https://github.com/deepseek-ai/deepseek-harness/discussions/13550."
+    ],
+    "zhSteps": [
+      "退出 dsh 和桌面端。",
+      "先运行 undohaven snapshot，留下升级前的加密副本。再运行 undohaven plugins snapshot，记下已安装的包和启用开关。这个插件快照就是为“一键更新会丢掉启用状态”准备的。",
+      "再升级。如果新版本打不开工作区，退出之后运行 undohaven restore，然后 undohaven plugins restore。上面两则桌面端报告没有拿来当作恢复测试。",
+      "讨论 #13550 在 https://github.com/deepseek-ai/deepseek-harness/discussions/13550 。"
+    ],
+    "manual": "A hand copy of the .dsh directory, taken while dsh is quit, is the copy you can put back if a snapshot was never made. Do not copy it back over a home you still need.",
+    "zhManual": "dsh 已退出时手工复制一份 .dsh，是没做快照时还能放回去的那份。不要把它盖到你还需要的家目录上。",
+    "links": [
+      [
+        "/answers/upgrade-dsh-safely",
+        "Upgrade dsh safely"
+      ],
+      [
+        "/docs/rescue",
+        "Rescue a profile"
+      ],
+      [
+        "/answers/deepseek-chat-limit-move-into-dsh",
+        "Move a long chat into dsh"
+      ]
+    ],
+    "direct": "Before you upgrade to dsh 0.3.0, quit dsh, copy $DSH_HOME outside the install folder, and confirm that path. Discussion #15923 reports that a Windows desktop auto-update from 0.2.2-rc.5 to 0.3.0-rc.3 renamed the old install directory and then deleted it, including DSH_HOME when that folder lived inside the install directory. An UndoHaven encrypted snapshot, plus an off-machine encrypted copy (Pro), is optional extra cover. If the data is already gone, stop writing to that disk and look for Shadow Copies, Time Machine, another machine, or an off-machine copy. This page does not promise recovery of already-wiped data.",
+    "zhDirect": "升级到 dsh 0.3.0 之前，先退出 dsh，把 $DSH_HOME 复制到安装目录外面，并核对路径。讨论 #15923 写的是：Windows 桌面端从 0.2.2-rc.5 自动更新到 0.3.0-rc.3 时，更新程序把旧安装目录改名后递归删除；如果 DSH_HOME 就在安装目录里面，会话、配置、插件和凭据会一起没。UndoHaven 加密快照，以及机外加密副本（专业版），是可选的额外保护。数据已经删掉时，先停止往这块盘写，再查卷影副本、Time Machine、另一台机器或机外副本。本页不承诺能找回已经抹掉的数据。",
+    "extraSections": [
+      {
+        "h2": "dsh 0.3.0: keep DSH_HOME outside the install folder",
+        "zhH2": "dsh 0.3.0：不要把 DSH_HOME 放在安装目录里",
+        "paragraphs": [
+          "Discussion #15923 is a GitHub Discussion, not an Issue. It reports a Windows desktop auto-update to 0.3.0-rc.3 that wiped the old install directory, including DSH_HOME when that directory sat inside the install folder. Quit dsh before you copy anything.",
+          "Copy $DSH_HOME to a folder outside the install directory, on another disk if you can. Then print the path the next start will use and confirm it is the copy you just made, not a folder inside the install directory.",
+          "Optional: take an UndoHaven encrypted snapshot. Free keeps that snapshot on this machine (1 GB, 7 days, 1 device). An off-machine encrypted copy is Pro. After the copy and the path check, upgrade."
+        ],
+        "zhParagraphs": [
+          "讨论 #15923 是 GitHub Discussion，不是 Issue。它写的是 Windows 桌面端自动更新到 0.3.0-rc.3 后，旧安装目录被删掉；DSH_HOME 若在安装目录里面，也会一起被删。复制之前先退出 dsh。",
+          "把 $DSH_HOME 复制到安装目录外面，能放到另一块盘更好。然后打印下次启动会用的路径，确认它是刚复制出去的那份，而不是安装目录里面的文件夹。",
+          "可选：做一份 UndoHaven 加密快照。免费版把快照留在本机（1 GB、7 天、1 台设备）。机外加密副本是专业版。复制并核对路径之后再升级。"
+        ],
+        "steps": [
+          "Quit dsh and the desktop app.",
+          "Copy $DSH_HOME to a folder outside the install directory. On the machine in discussion #15923 that meant copying E:\\DSH\\dsh-home somewhere that is not under E:\\DSH.",
+          "Optional: run undohaven snapshot, and keep an off-machine encrypted copy if the account is Pro.",
+          "Verify DSH_HOME before you upgrade. If it still points inside the install folder, move it first.",
+          "If the directory was already deleted, stop writing to that disk. Check Shadow Copies, Time Machine, another computer, or an off-machine copy. Do not treat a new empty DSH_HOME as the old data."
+        ],
+        "zhSteps": [
+          "退出 dsh 和桌面端。",
+          "把 $DSH_HOME 复制到安装目录外面。讨论 #15923 那台机器上，就是把 E:\\DSH\\dsh-home 复制到不在 E:\\DSH 下面的位置。",
+          "可选：运行 undohaven snapshot。账户是专业版时，再留一份机外加密副本。",
+          "升级前核对 DSH_HOME。如果它仍指向安装目录里面，先搬走。",
+          "目录已经被删时，停止往这块盘写。查卷影副本、Time Machine、另一台电脑或机外副本。不要把新建的空 DSH_HOME 当成旧数据。"
+        ]
+      }
+    ]
+  },
+  {
+    "slug": "required-plugins-did-not-activate",
+    "discussion": "https://github.com/deepseek-ai/deepseek-harness/discussions/14671",
+    "title": "startup failed: 2 required plugins did not activate — which two? — UndoHaven",
+    "zh": "startup failed: 2 required plugins did not activate，是哪两个插件？ — 后悔药 UndoHaven",
+    "h1": "The desktop app says “startup failed: 2 required plugins did not activate”. Which two plugins, and how do I get it open again?",
+    "zhH1": "桌面端提示 “startup failed: 2 required plugins did not activate”，是哪两个插件，怎么让它重新打开？",
+    "description": "Quote: “startup failed: 2 required plugins did not activate”. Quit the app and run npx undohaven rescue. The free scan is read-only. It names the required plugins from the startup log and lists plugins that declare @deepseek-ai/dsh-* as a dependency. Unofficial third-party tool.",
+    "zhDescription": "原文：“startup failed: 2 required plugins did not activate”。先退出桌面端，再运行 npx undohaven rescue。免费扫描只读，会从启动日志里读出必需插件的 id，并列出把 @deepseek-ai/dsh-* 写成依赖的插件。非官方第三方工具。",
+    "command": "npx undohaven rescue",
+    "body": "Quit the app, then run it. The free scan is read-only. It reads the profile and the startup log from outside the host and does not start dsh. When the log still has the host's longer diagnostic, it prints the id of each required plugin that did not activate, for example tool-registry-native and tool-registry-ptc. It also lists every installed plugin whose package.json declares @deepseek-ai/dsh-* as its own dependency. That second list is the usual suspect. In discussion #14671 a third-party plugin declared @deepseek-ai/dsh-tools as a dependency, the installer put an older copy over the host's own package, the tools service went missing, and two required plugins could not start. The screen only says “startup failed: 2 required plugins did not activate” and does not name them.",
+    "zhBody": "先退出桌面端，再运行。免费扫描只读。它在宿主外面读 profile 和启动日志，不启动 dsh。日志里还留着宿主那段更长的诊断时，它会把没有激活的每个必需插件的 id 打印出来，比如 tool-registry-native 和 tool-registry-ptc。它还会列出所有已安装插件中，package.json 把 @deepseek-ai/dsh-* 写成自己依赖的那些。第二份列表就是最常见的嫌疑对象。讨论 #14671 里，某个第三方插件把 @deepseek-ai/dsh-tools 写成了依赖，安装器把一份旧版本盖到了宿主自己的同名包上，tools 服务缺失，两个必需插件激活失败。界面只有一句 “startup failed: 2 required plugins did not activate”，没有说是哪两个。",
+    "steps": [
+      "Quit the desktop app and any dsh process. The scan does not need dsh to run.",
+      "Run npx undohaven rescue (Node.js 24.9 or newer). Add --json for machine-readable output. It prints what it found and changes no file.",
+      "Read the required ids. If the log no longer has the host’s longer diagnostic, there are no ids to print, and only the plugin list in the next step is available.",
+      "Read the flagged plugins. A plugin is named when it lists @deepseek-ai/dsh-* under dependencies or optionalDependencies, even if its version matches the host today. A matching version is still a warning, because the next install can hoist over the host copy.",
+      "A log line such as “EPERM: operation not permitted, open” means a plugin write took the process down. The scan keeps the package name from that path and drops the rest of the path.",
+      "Remove or disable the flagged plugin, then start the app. The free scan never deletes or edits anything."
+    ],
+    "zhSteps": [
+      "退出桌面端和所有 dsh 进程。扫描不需要 dsh 在运行。",
+      "运行 npx undohaven rescue（Node.js 24.9 或更高）。加 --json 可以拿到机器可读的输出。它只打印发现的内容，不改任何文件。",
+      "看必需插件的 id。日志里如果没有宿主那段更长的诊断，就没有 id 可打印，只能看下一步的插件列表。",
+      "看被标出的插件。只要插件在 dependencies 或 optionalDependencies 里写了 @deepseek-ai/dsh-*，就会被点名，即使它的版本今天和宿主一致。版本一致也是警告，因为下一次安装可能再把宿主的包覆盖掉。",
+      "日志里出现 “EPERM: operation not permitted, open”，说明某个插件写盘把进程带崩了。扫描只保留路径里的包名，其余路径不打印。",
+      "把被标出的插件删掉或停用，再启动。免费扫描不会删除或修改任何东西。"
+    ],
+    "manual": "Without UndoHaven: back up the profile folder first. Then open each installed plugin’s package.json and look for @deepseek-ai/dsh-* under dependencies. Rename the plugin folder instead of deleting it. The author of the discussion also shared free PowerShell scripts for Windows in the attachment to the post. dsh-repair.ps1 -DryRun only checks.",
+    "zhManual": "不用 UndoHaven 的做法：先备份 profile 目录，再逐个打开已安装插件的 package.json，查 dependencies 里有没有 @deepseek-ai/dsh-*。插件目录改名，不要直接删。讨论作者在帖子的附件里也放了免费的 Windows PowerShell 脚本，dsh-repair.ps1 -DryRun 只检查。",
+    "proTitle": "Disable or roll back with an encrypted snapshot (Pro)",
+    "zhProTitle": "用加密快照停用或回滚（Pro）",
+    "pro": "UndoHaven Pro adds the fix, still from outside the host. undohaven rescue disable first writes an encrypted snapshot of the profile, then sets disabled: true on the suspect plugin row in cordis.patch.yml. It does not delete node_modules and does not need dsh to run. undohaven rescue undo writes that snapshot back. If you already have an UndoHaven snapshot from before the break, undohaven rescue --to SNAPSHOT_ID writes the profile’s package.json, pnpm-lock.yaml and cordis.patch.yml back. A disable does not remove a hoisted package from disk, so if the host still resolves the old copy, roll back with --to. None of this is a promise that the app will open.",
+    "zhPro": "UndoHaven Pro 补上修复那一步，仍然在宿主外面运行。undohaven rescue disable 先把 profile 做一份加密快照，再在 cordis.patch.yml 里给嫌疑插件那一行设置 disabled: true。它不删 node_modules，也不需要 dsh 在运行。undohaven rescue undo 把那份快照写回去。如果你在出问题之前已经有 UndoHaven 快照，undohaven rescue --to SNAPSHOT_ID 会把 profile 的 package.json、pnpm-lock.yaml 和 cordis.patch.yml 写回去。停用不会把被 hoist 的包从磁盘上删掉，宿主仍然解析到那份旧拷贝时，用 --to 回滚。这些都不保证应用一定能打开。",
+    "note": "UndoHaven is an unofficial third-party tool, compatible with dsh. It is not affiliated with the harness authors.",
+    "zhNote": "UndoHaven 是非官方第三方工具，兼容 dsh，与 dsh 的官方团队无关。",
+    "links": [
+      [
+        "/pricing",
+        "Pricing"
+      ],
+      [
+        "/answers/rc2-workspace-disappeared",
+        "Workspace looks gone"
+      ],
+      [
+        "/answers/snapshot-before-dsh-upgrade",
+        "Snapshot before an upgrade"
+      ]
+    ]
+  }
+]

@@ -1,8 +1,8 @@
 {
   "name": "undohaven",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "type": "module",
-  "description": "UndoHaven / 后悔药 — encrypted local and off-machine backup for the dsh agent runtime.",
+  "description": "Unofficial third-party CLI for dsh backup, rollback, rescue, upgrade snapshots, and migration.",
   "engines": {
     "node": ">=24.9.0"
   },
@@ -22,9 +22,14 @@
     "snapshot",
     "rollback",
     "restore",
+    "rescue",
+    "upgrade",
+    "migration",
+    "session",
     "encryption",
     "e2ee",
-    "agent"
+    "agent",
+    "deepseek-harness"
   ],
   "license": "MIT",
   "homepage": "https://undohaven.com/",

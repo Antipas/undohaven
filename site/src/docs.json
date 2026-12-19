@@ -1,0 +1,64 @@
+[
+  {
+    "slug": "install",
+    "title": "Install",
+    "zhTitle": "安装",
+    "body": "Install the dsh plugin with dsh plugin --profile web add dsh-undohaven, or run npx undohaven init. The CLI can also be installed with npm i -g undohaven. The CLI depends on the unscoped package undohaven-core. Node >= 24.9. dsh-undohaven 0.1.20 keeps the previous storages/*.json before a rewrite or delete. pi-undohaven 0.1.3 is a separate package for the pi coding agent. See /docs/pi. Guard and rescue are /docs/guard and /docs/rescue.",
+    "zhBody": "用 dsh plugin --profile web add dsh-undohaven 安装插件，或运行 npx undohaven init。也可以 npm i -g undohaven。命令行依赖无作用域的包 undohaven-core。需要 Node >= 24.9。dsh-undohaven 0.1.20 会在 storages/*.json 被改写或删除前自动留下上一份。pi-undohaven 0.1.3 是给 pi 用的另一个包。说明在 /zh/docs/pi。Guard 和救援在 /zh/docs/guard 与 /zh/docs/rescue。"
+  },
+  {
+    "slug": "snapshot",
+    "title": "Snapshots",
+    "zhTitle": "快照",
+    "body": "undohaven snapshot writes encrypted chunks under $DSH_HOME/undohaven by default. No login and no network.",
+    "zhBody": "undohaven snapshot 默认把加密分块写到 $DSH_HOME/undohaven。不需要登录，也不需要网络。"
+  },
+  {
+    "slug": "restore",
+    "title": "Restore",
+    "zhTitle": "恢复",
+    "body": "Quit dsh. undohaven restore --to <id> reads the local snapshot. Add --scope sessions, storages, config, tasks, or session. --scope tasks restores scheduled tasks. --scope session --session <id> restores one session. If dsh will not start, undohaven rescue lists local snapshots and undohaven rescue --to <id> writes that profile package.json, pnpm-lock, and cordis.patch.yml back. UndoHaven is an unofficial third-party tool compatible with dsh. dsh-undohaven 0.1.20 keeps the previous storages/*.json before a rewrite or delete. Compatible with dsh 0.2.2-rc.5 and the session-workspace-root change: session bytes, header.cwd, and workspace.json paths are restored unchanged. Restore drops the removed tool-working-directory entry so the profile loads. The Host, not UndoHaven, moves the workspace root.",
+    "zhBody": "先退出 dsh。undohaven restore --to <id> 读取本机快照。--scope 可以是 sessions、storages、config、tasks 或 session。--scope tasks 只恢复定时任务。--scope session --session <id> 只恢复一个会话。如果 dsh 起不来，undohaven rescue 列出本机快照，undohaven rescue --to <id> 把那份 profile 的 package.json、pnpm-lock 和 cordis.patch.yml 写回去。UndoHaven 是兼容 dsh 的非官方第三方工具。dsh-undohaven 0.1.20 会在 storages/*.json 被改写或删除前自动留下上一份。兼容 dsh 0.2.2-rc.5 和 session-workspace-root：会话字节、header.cwd 和 workspace.json 里的路径原样写回。恢复会去掉已删除的 tool-working-directory，配置才能加载。工作区根目录由 Host 移动，不是 UndoHaven。"
+  },
+  {
+    "slug": "pi",
+    "title": "pi-undohaven",
+    "zhTitle": "pi-undohaven",
+    "body": "pi-undohaven 0.1.3 is an unofficial third-party plugin for the pi coding agent. It is not affiliated with pi's authors. File snapshots, list, single-file restore, and doctor. Free keeps local snapshots. Pro adds an off-machine encrypted copy on the same UndoHaven account and the same Pro subscription. Node >= 22.19.",
+    "zhBody": "pi-undohaven 0.1.3 是给 pi 用的非官方第三方插件，与 pi 的作者没有关联。可以做文件快照、列出快照、按单个文件恢复，以及 doctor。免费版只留在本机。专业版在同一个 UndoHaven 账户和同一份专业版订阅上增加机外加密副本。需要 Node >= 22.19。"
+  },
+  {
+    "slug": "guard",
+    "title": "Guard",
+    "zhTitle": "Guard",
+    "body": "UndoHaven is an unofficial third-party tool compatible with dsh. It is not affiliated with DeepSeek. undohaven guard scan records a baseline. Free includes that baseline and a weekly blocklist. A scan or diff shows the plugin declared dshhub.permissions.network domains and what changed since the previous version. Pro can list every recorded point with undohaven guard history <plugin> and roll one package spec back with undohaven guard rollback <plugin> --to <snapshot-or-version>. Snapshots do not follow symlinks or junctions, skip model-weight files, and skip files larger than 64 MB.",
+    "zhBody": "UndoHaven 是兼容 dsh 的非官方第三方工具，与 DeepSeek 没有隶属关系。undohaven guard scan 记录基线。免费版包含基线和每周更新的拦截名单。scan 或 diff 会显示插件自己声明的 dshhub.permissions.network 域名，以及相对上一版新增了什么。专业版可以用 undohaven guard history <plugin> 查看每一次记录，再用 undohaven guard rollback <plugin> --to <快照或版本> 把这一个包的声明写回去。快照不跟随符号链接或 junction，跳过模型权重文件，也跳过大于 64 MB 的文件。"
+  },
+  {
+    "slug": "rescue",
+    "title": "dsh won't start? Rescue the profile",
+    "zhTitle": "dsh 起不来？从快照救援 profile",
+    "body": "UndoHaven is an unofficial third-party tool compatible with dsh. It is not affiliated with DeepSeek. When dsh will not start, undohaven rescue lists local snapshots and undohaven rescue --to <id> writes that profile package.json, pnpm-lock.yaml, and cordis.patch.yml back. dsh does not need to be running. Quit it first if it is still up. The same snapshot walker does not follow symlinks or junctions, skips model-weight files, and skips files larger than 64 MB.",
+    "zhBody": "UndoHaven 是兼容 dsh 的非官方第三方工具，与 DeepSeek 没有隶属关系。dsh 起不来时，undohaven rescue 列出本机快照，undohaven rescue --to <id> 把那份 profile 的 package.json、pnpm-lock.yaml 和 cordis.patch.yml 写回去。不需要 dsh 正在运行。如果它还开着，先退出。同一套快照不会跟随符号链接或 junction，会跳过模型权重文件，也会跳过大于 64 MB 的文件。",
+    "h1": "dsh won't start: rescue the profile from a snapshot",
+    "zhH1": "dsh 起不来：从快照把 profile 救回来",
+    "pageTitle": "dsh won't start? Rescue the profile — UndoHaven",
+    "zhPageTitle": "dsh 起不来？从快照救援 profile — 后悔药 UndoHaven",
+    "description": "When dsh will not start, quit it and run undohaven rescue. The free scan is read-only. Restore the profile from a snapshot after you have one. Unofficial third-party tool, compatible with dsh.",
+    "zhDescription": "dsh 起不来时，先退出，再运行 undohaven rescue。免费扫描只读。已有快照时，再把 profile 写回去。非官方第三方工具，兼容 dsh。"
+  },
+  {
+    "slug": "byo",
+    "title": "Your own storage",
+    "zhTitle": "自有存储",
+    "body": "Pro: undohaven storage set dir <path> or undohaven storage set s3 --endpoint --bucket --access-key-id. The secret stays in storage.json mode 0600.",
+    "zhBody": "专业版：undohaven storage set dir <路径>，或 undohaven storage set s3 --endpoint --bucket --access-key-id。密钥只留在本机 storage.json，权限 0600。"
+  },
+  {
+    "slug": "x402",
+    "title": "Paid API (x402)",
+    "zhTitle": "按次付费 API（x402）",
+    "body": "Pay-per-call snapshots, restore, and a 30-day Pro pass in USDC on Base. Unofficial third-party, compatible with dsh.",
+    "zhBody": "用 Base 上的 USDC 按次支付快照、恢复和 30 天专业版。非官方第三方，兼容 dsh。"
+  }
+]

@@ -1,0 +1,82 @@
+[
+  {
+    "slug": "undo-dsh-changes",
+    "title": "Undo dsh changes",
+    "zh": "撤销 dsh 的改动",
+    "command": "undohaven restore --to SNAPSHOT_ID --scope all",
+    "body": "Quit dsh, then restore the last local snapshot. No account is required when the snapshot is already on this machine.",
+    "zhBody": "先退出 dsh，再恢复本机最近一份快照。快照在本机时不需要账户。"
+  },
+  {
+    "slug": "dsh-rollback",
+    "title": "dsh rollback",
+    "zh": "dsh 回滚",
+    "command": "undohaven list && undohaven restore --to SNAPSHOT_ID",
+    "body": "List local snapshots and roll the dsh home back. A safety snapshot is taken first, and restore refuses to run while dsh is still holding a lock.",
+    "zhBody": "列出本机快照再回滚。恢复前会先做一份安全快照，dsh 还占着锁时会拒绝。"
+  },
+  {
+    "slug": "restore-deleted-dsh-session",
+    "title": "Restore a deleted dsh session",
+    "zh": "恢复被删的 dsh 会话",
+    "command": "undohaven restore --to SNAPSHOT_ID --scope sessions",
+    "body": "Session logs live under $DSH_HOME/sessions as session.vN.jsonl.zstd. The 0.2.2-rc.1 launcher has no verified archive or delete-session flag. If the files are gone, undohaven restore --to SNAPSHOT_ID --scope sessions writes them back and leaves unrelated config alone.",
+    "zhBody": "会话在 sessions/**/session.vN.jsonl.zstd。只恢复 sessions 范围时，其他配置不动。"
+  },
+  {
+    "slug": "move-dsh-to-new-computer",
+    "title": "Move dsh to a new computer",
+    "zh": "把 dsh 搬到新电脑",
+    "command": "undohaven login && undohaven migrate-machine --to SNAPSHOT_ID",
+    "body": "On the new machine, log in with the same passphrase and migrate. Pro includes this. The passphrase unwraps the data key; UndoHaven never sees it.",
+    "zhBody": "在新电脑上用同一口令登录再迁移。这是专业版功能。口令只在本地解开数据密钥。"
+  },
+  {
+    "slug": "dsh-backup",
+    "title": "dsh backup",
+    "zh": "备份 dsh",
+    "command": "undohaven snapshot",
+    "body": "The first run stores an encrypted snapshot on this machine only. Log in later if you want a copy off the machine, or point Pro at your own bucket.",
+    "zhBody": "第一次运行只在本机保存加密快照。之后可以登录做机外副本，或用专业版指向你自己的桶。"
+  },
+  {
+    "slug": "rc2-workspace-disappeared",
+    "title": "dsh rc.2 workspace disappeared",
+    "zh": "rc.2 工作区看起来没了",
+    "command": "undohaven doctor && undohaven restore --to SNAPSHOT_ID --scope storages",
+    "body": "Discussions #9986 and #8357 show workspace create failed: gateway/service-unavailable when workspaceController is unavailable, often after a decompressed session.jsonl is left beside the zstd log. Restoring storages/workspace.json brings the registry back. Quit dsh first.",
+    "zhBody": "讨论 #9986 和 #8357 里，工作区创建失败是 workspaceController 不可用，常见原因是会话目录里同时留下了解压的 jsonl。先退出 dsh，再恢复 storages。"
+  },
+  {
+    "slug": "downgrade-dsh-after-upgrade",
+    "title": "Downgrade dsh after an upgrade",
+    "zh": "升级之后再降级 dsh",
+    "command": "undohaven restore --to PRE_UPGRADE_SNAPSHOT_ID",
+    "body": "A storage version stamp cannot be read by the older build. Restore the pre-upgrade snapshot, then install the older package. Crossing a major line (0.2 to 0.3, or 1 to 2) on a cloud snapshot is a Pro feature. A local snapshot can still be restored offline.",
+    "zhBody": "旧程序读不了新的存储版本戳。先恢复升级前快照，再安装旧版本。云端跨大版本回退是专业版。本机快照仍可离线恢复。"
+  },
+  {
+    "slug": "jsonl-zstd-mismatch",
+    "title": "session uses .jsonl but compression is zstd",
+    "zh": "会话是 .jsonl，但压缩模式是 zstd",
+    "command": "undohaven doctor",
+    "body": "Discussion #3057 quotes the startup error: session artifact uses .jsonl, but this backend is configured for compression \"zstd\". Move the decompressed copy out of the session directory, or restore the sessions scope from a snapshot.",
+    "zhBody": "讨论 #3057 的启动错误是：会话产物用了 .jsonl，但后端配置的压缩是 zstd。把解压副本移出会话目录，或从快照恢复 sessions。"
+  },
+  {
+    "slug": "session-format-error",
+    "title": "SessionFormatError unresolved tool call",
+    "zh": "SessionFormatError 未完成的工具调用",
+    "command": "undohaven restore --to SNAPSHOT_ID --scope sessions",
+    "body": "Discussion #8517 records SessionFormatError: step/end leaves unresolved tool call, after Cannot read properties of undefined (reading 'prepare'). The log is then dropped from the workspace list. Restore an earlier session snapshot.",
+    "zhBody": "讨论 #8517 记录了 SessionFormatError：step/end 留下未完成的工具调用，前面还有 reading 'prepare' 的崩溃。用更早的会话快照恢复。"
+  },
+  {
+    "slug": "what-can-undohaven-see",
+    "title": "What can UndoHaven see?",
+    "zh": "UndoHaven 能看到什么？",
+    "command": "undohaven storage show",
+    "body": "The server can see the account id, optional display name, device id, device label, snapshot time, snapshot kind, dsh version, the credential flag, padded byte total, chunk count, manifest size, HMAC chunk ids, and plan. UndoHaven does not ask for an email on the site. Stripe Checkout collects an email when you pay, and that address is stored only to create or link the account. It cannot see your passphrase, recovery code, file paths, or per-file sizes. Those stay inside the encrypted manifest. The data key is cached locally in keys.json (mode 0600, not enforced on Windows) until logout. Encryption protects copies that leave the machine, not a machine that is already compromised. See packages/core/src/crypto.js.",
+    "zhBody": "服务器能看到账户 id、可选显示名、设备 id、设备名、快照时间、快照种类、dsh 版本、是否包含凭据、填充后的总字节、分块数量、清单大小、HMAC 分块编号和套餐。看不到口令、恢复码、路径和每个文件的大小。它们在加密清单里。数据密钥会缓存在本机 keys.json（权限 0600，Windows 不强制）里，直到退出登录。加密保护的是离开这台机器的副本，保护不了一台已经被攻破的机器。源码见 packages/core/src/crypto.js。"
+  }
+]
