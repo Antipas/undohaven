@@ -1,8 +1,8 @@
 {
   "name": "dsh-log-gate",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "type": "module",
-  "description": "Unofficial third-party gate for dsh session-log upload.",
+  "description": "Unofficial third-party dsh plugin to skip session-log upload per project or session.",
   "engines": {
     "node": ">=24.9.0",
     "dsh": ">=0.2.1-rc.5 <0.4.0"
@@ -44,8 +44,15 @@
     "dsh-plugins",
     "dsh-bundle",
     "session-log",
+    "session",
     "privacy",
     "telemetry",
+    "backup",
+    "rollback",
+    "rescue",
+    "upgrade",
+    "migration",
+    "deepseek-harness",
     "unofficial"
   ],
   "license": "MIT",

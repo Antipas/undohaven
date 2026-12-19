@@ -44,7 +44,12 @@
     "snapshot",
     "rollback",
     "restore",
-    "encryption"
+    "rescue",
+    "upgrade",
+    "migration",
+    "session",
+    "encryption",
+    "deepseek-harness"
   ],
   "homepage": "https://undohaven.com/",
   "repository": {

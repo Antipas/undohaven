@@ -48,6 +48,29 @@ test('directory storage restores without our cloud', async () => {
   await rm(root, { recursive: true, force: true })
 })
 
+test('local snapshot prints an off-machine tip unless --json is set', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'hhy-tip-'))
+  const dsh = join(root, 'dsh')
+  await mkdir(join(dsh, 'skills'), { recursive: true })
+  await mkdir(join(root, 'agents'), { recursive: true })
+  await writeFile(join(dsh, 'skills', 'SKILL.md'), 'tip-ok')
+  const env = { ...process.env, DSH_HOME: dsh, DSH_AGENTS_HOME: join(root, 'agents'), UNDOHAVEN_PASSPHRASE: PASS }
+  delete env.UNDOHAVEN_API
+  delete env.UNDOHAVEN_HOME
+  const human = await runCli(['snapshot'], env).exited
+  assert.equal(human.code, 0, human.err + human.out)
+  assert.match(human.out, /Discussion #15923/)
+  assert.match(human.out, /undohaven login && undohaven trial/)
+  assert.match(human.out, /14-day no-card Pro trial/)
+  const json = await runCli(['snapshot', '--json'], env).exited
+  assert.equal(json.code, 0, json.err + json.out)
+  assert.doesNotMatch(json.out, /#15923/)
+  const row = json.out.split('\n').map((line) => line.trim()).filter((line) => line.startsWith('{')).map((line) => JSON.parse(line)).find((item) => item.id)
+  assert.ok(row?.id)
+  assert.equal(row.cloud, false)
+  await rm(root, { recursive: true, force: true })
+})
+
 test('offline CLI restore needs no account', async () => {
   const root = await mkdtemp(join(tmpdir(), 'hhy-off-'))
   const dsh = join(root, 'dsh')

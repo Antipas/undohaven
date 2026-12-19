@@ -2,13 +2,20 @@
 
 ![dsh-plugin](https://img.shields.io/badge/dsh--plugin-181717)
 
-Unofficial third-party command line for encrypted snapshots, rollback, and moving a dsh home. Compatible with dsh. Not an official dsh product.
+Need a pre-upgrade backup before dsh 0.3.0, a rollback, a rescue when dsh will not start, or a move to another computer? This unofficial third-party CLI takes encrypted snapshots of a dsh home. Compatible with dsh. Not affiliated with DeepSeek.
 
-The default snapshot stays on this machine. `undohaven snapshot` needs a passphrase and does not need an account. `undohaven restore --to SNAPSHOT_ID` writes that snapshot back after dsh has quit.
+```bash
+dsh plugin --profile web add dsh-undohaven
+```
 
 ```bash
 npx undohaven init
 npm i -g undohaven
+```
+
+The default snapshot stays on this machine. Free is a local encrypted snapshot (1 GB / 7 days / 1 device). An off-machine encrypted copy, cross-machine migration, cross-version downgrade, and credential backup are Pro. `undohaven snapshot` needs a passphrase and does not need an account. `undohaven restore --to SNAPSHOT_ID` writes that snapshot back after dsh has quit. Compatibility: dsh `>=0.2.1-rc.5 <0.4.0`.
+
+```bash
 export UNDOHAVEN_PASSPHRASE='at least 8 characters'
 undohaven snapshot
 undohaven s3 keys create --bucket undohaven

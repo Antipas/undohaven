@@ -380,6 +380,12 @@ async function cmdSnapshot(ctx, flags) {
     manifest: undefined,
     cloudError: undefined,
   })
+  if (!ctx.json && !snap.cloud) {
+    console.log(bi(
+      '本机快照扛不住 DSH_HOME 被删（讨论 #15923）。机外加密副本：undohaven login && undohaven trial（14 天专业版试用，不需要银行卡）。',
+      'A local snapshot will not survive DSH_HOME deletion (Discussion #15923). Off-machine encrypted copy: undohaven login && undohaven trial (14-day no-card Pro trial).',
+    ))
+  }
   if (cloud && snap.cloud) {
     try {
       const account = await cloud.account()

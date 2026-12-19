@@ -1,14 +1,16 @@
 # UndoHaven
 
-Unofficial third-party, compatible with dsh, not affiliated with DeepSeek.
+Unofficial third-party tool for dsh. Compatible with dsh. Not affiliated with DeepSeek. 非官方第三方，兼容 dsh，与 DeepSeek 没有隶属关系。
 
-Encrypted snapshots, rollback, and machine migration for dsh.
+Before a dsh 0.3.0 upgrade, take an encrypted snapshot. UndoHaven also covers rollback, rescue when dsh will not start, and cross-machine migration. Free keeps local encrypted snapshots (1 GB / 7 days / 1 device). An off-machine encrypted copy is Pro ($6/mo, $48/yr, 14-day no-card trial).
 
 ## Install
 
 ```bash
 dsh plugin --profile web add dsh-undohaven
 ```
+
+CLI alternative: `npx undohaven init`
 
 ```bash
 dsh plugin --profile web add dsh-log-gate
@@ -33,11 +35,11 @@ pi install npm:pi-undohaven
 Versions in this tree:
 
 - `packages/core` — `undohaven-core` 0.1.20
-- `packages/cli` — `undohaven` 0.1.19 (`npx undohaven` also works)
-- `packages/plugin` — `dsh-undohaven` 0.1.19
+- `packages/cli` — `undohaven` 0.1.20 (`npx undohaven` also works)
+- `packages/plugin` — `dsh-undohaven` 0.1.20
 - `packages/pi` — `pi-undohaven` 0.1.3
 - `packages/opencode` — `opencode-undohaven` 0.1.2
-- `packages/log-gate` — `dsh-log-gate` 0.1.10
+- `packages/log-gate` — `dsh-log-gate` 0.1.11
 
 `npx undohaven init` creates a local key and the first encrypted snapshot. Local snapshots need no account; keys stay on the machine. Compatibility declared in the dsh plugin packages: dsh `>=0.2.1-rc.5 <0.4.0`, Node.js `>=24.9`. `undohaven-core` and `pi-undohaven` also run on Node >= 22.19.
 

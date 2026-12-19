@@ -34,8 +34,7 @@ export const PLANS = {
 
 /**
  * Stripe amounts are in the smallest currency unit.
- * Yearly is the highlighted default. CNY passes are one-time Checkout
- * payments for a later Alipay / WeChat Pay path.
+ * Yearly is the highlighted default. CNY checkout is card only.
  */
 export const PRICES = {
   pro_month_usd: {

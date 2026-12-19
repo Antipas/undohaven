@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.20
+
+Package description and keywords now name backup, rollback, rescue, upgrade, and migration for dsh. The README leads with the plugin install command and the unofficial third-party notice.
+
+After a local `undohaven snapshot` that is not uploaded, human-readable output adds one line: a local snapshot will not survive `DSH_HOME` deletion (Discussion #15923), and `undohaven login && undohaven trial` starts the 14-day no-card Pro trial for an off-machine encrypted copy. `--json` output is unchanged.
+
 ## 0.1.19
 
 `undohaven guard repair quarantine --session <id> --yes` and `undohaven guard undo quarantine` are the Pro poison-message quarantine. `guard sessions` and `guard fault` stay free and only name the event and the error class. `undohaven upgrade` flags config keys the target version ignores. `undohaven guard config` lists patch backups by time and differing key names, not file contents.

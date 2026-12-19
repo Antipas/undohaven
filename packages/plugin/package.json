@@ -1,8 +1,8 @@
 {
   "name": "dsh-undohaven",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "type": "module",
-  "description": "dsh plugin that keeps rolling, daily, and pre-upgrade snapshots for UndoHaven.",
+  "description": "Unofficial dsh plugin for backup snapshots, rollback, rescue, and pre-upgrade protection.",
   "engines": {
     "node": ">=24.9.0",
     "dsh": ">=0.2.1-rc.5 <0.4.0"
@@ -44,9 +44,14 @@
     "snapshot",
     "rollback",
     "restore",
+    "rescue",
+    "upgrade",
+    "migration",
+    "session",
     "encryption",
     "e2ee",
-    "agent"
+    "agent",
+    "deepseek-harness"
   ],
   "license": "MIT",
   "homepage": "https://undohaven.com/",
